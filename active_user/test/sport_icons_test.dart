@@ -9,21 +9,21 @@ void main() {
       expect(
         assetSportCategories,
         contains(
-          {
+          equals({
             'label': 'Badminton',
             'sportCode': 'badminton',
             'iconPath': AppAssets.badminton,
-          },
+          }),
         ),
       );
       expect(
         assetSportCategories,
         contains(
-          {
+          equals({
             'label': 'Cricket Nets',
             'sportCode': 'cricket_nets',
             'iconPath': AppAssets.cricketNets,
-          },
+          }),
         ),
       );
     });

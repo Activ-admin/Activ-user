@@ -342,24 +342,32 @@ model PartnerStaffProfile {
 }
 
 model PartnerBankAccount {
-  id                    String                   @id @default(uuid()) @db.Uuid
-  partnerId             String                   @map("partner_id") @db.Uuid
-  accountHolderName     String                   @map("account_holder_name")
-  bankName              String                   @map("bank_name")
-  accountNumber         String                   @map("account_number")
-  ifscCode              String                   @map("ifsc_code")
-  upiId                 String?                  @map("upi_id")
-  status                PartnerBankAccountStatus @default(UNDER_REVIEW)
-  isPrimary             Boolean                  @default(false) @map("is_primary")
-  reviewedBy            String?                  @map("reviewed_by") @db.Uuid
-  reviewedAt            DateTime?                @map("reviewed_at")
-  rejectionReason       String?                  @map("rejection_reason")
-  createdAt             DateTime                 @default(now()) @map("created_at")
-  updatedAt             DateTime                 @updatedAt @map("updated_at")
-  version               Int                      @default(1)
-  beneficiaryApprovedAt DateTime?                @map("beneficiary_approved_at")
-  partner               Partner                  @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  id                        String                   @id @default(uuid()) @db.Uuid
+  partnerId                 String                   @map("partner_id") @db.Uuid
+  accountHolderName         String                   @map("account_holder_name")
+  bankName                  String                   @map("bank_name")
+  accountNumber             String                   @map("account_number")
+  ifscCode                  String                   @map("ifsc_code")
+  upiId                     String?                  @map("upi_id")
+  status                    PartnerBankAccountStatus @default(UNDER_REVIEW)
+  isPrimary                 Boolean                  @default(false) @map("is_primary")
+  reviewedBy                String?                  @map("reviewed_by") @db.Uuid
+  reviewedAt                DateTime?                @map("reviewed_at")
+  rejectionReason           String?                  @map("rejection_reason")
+  createdAt                 DateTime                 @default(now()) @map("created_at")
+  updatedAt                 DateTime                 @updatedAt @map("updated_at")
+  version                   Int                      @default(1)
+  beneficiaryApprovedAt     DateTime?                @map("beneficiary_approved_at")
+  razorpayxMode             String?                  @map("razorpayx_mode")
+  razorpayxContactId        String?                  @map("razorpayx_contact_id")
+  razorpayxFundAccountId    String?                  @map("razorpayx_fund_account_id")
+  razorpayxValidationId     String?                  @map("razorpayx_validation_id")
+  razorpayxValidationStatus String?                  @map("razorpayx_validation_status")
+  razorpayxValidationResult Json?                    @map("razorpayx_validation_result")
+  razorpayxValidatedAt      DateTime?                @map("razorpayx_validated_at")
+  partner                   Partner                  @relation(fields: [partnerId], references: [id], onDelete: Restrict)
 
+  @@unique([razorpayxMode, razorpayxFundAccountId], map: "partner_bank_accounts_razorpayx_mode_fund_account_key")
   @@index([partnerId, status])
   @@map("partner_bank_accounts")
 }
@@ -1084,7 +1092,7 @@ model FinancialEvent {
   attemptCount   Int       @default(0) @map("attempt_count")
   nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at")
   leaseExpiresAt DateTime? @map("lease_expires_at")
-  claimToken      String?   @map("claim_token") @db.Uuid
+  claimToken     String?   @map("claim_token") @db.Uuid
   lastError      String?   @map("last_error")
   createdAt      DateTime  @default(now()) @map("created_at")
   processedAt    DateTime? @map("processed_at")
@@ -1196,19 +1204,24 @@ model SettlementAllocation {
 }
 
 model PayoutAttempt {
-  id                String   @id @db.Uuid
-  batchId           String   @map("batch_id") @db.Uuid
-  attemptNumber     Int      @map("attempt_number")
-  idempotencyKey    String   @unique @map("idempotency_key")
+  id                String    @id @db.Uuid
+  batchId           String    @map("batch_id") @db.Uuid
+  attemptNumber     Int       @map("attempt_number")
+  idempotencyKey    String    @unique @map("idempotency_key")
   provider          String
   status            String
-  providerReference String?  @map("provider_reference")
-  bankUtr           String?  @map("bank_utr")
+  providerReference String?   @map("provider_reference")
+  bankUtr           String?   @map("bank_utr")
+  providerStatus    String?   @map("provider_status")
+  providerEventAt   DateTime? @map("provider_event_at")
+  providerPayload   Json?     @map("provider_payload")
+  lastReconciledAt  DateTime? @map("last_reconciled_at")
   error             String?
-  createdAt         DateTime @default(now()) @map("created_at")
-  updatedAt         DateTime @default(now()) @map("updated_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @map("updated_at")
 
   @@unique([batchId, attemptNumber])
+  @@index([provider, providerReference], map: "payout_attempts_provider_reference_idx")
   @@map("payout_attempts")
 }
 
@@ -1218,8 +1231,8 @@ model FinancialWorkerJob {
   intervalSeconds Int       @map("interval_seconds")
   nextRunAt       DateTime  @default(now()) @map("next_run_at")
   leaseExpiresAt  DateTime? @map("lease_expires_at")
-  claimToken       String?   @map("claim_token") @db.Uuid
-  claimedBy        String?   @map("claimed_by")
+  claimToken      String?   @map("claim_token") @db.Uuid
+  claimedBy       String?   @map("claimed_by")
   attemptCount    Int       @default(0) @map("attempt_count")
   lastError       String?   @map("last_error")
   lastStartedAt   DateTime? @map("last_started_at")

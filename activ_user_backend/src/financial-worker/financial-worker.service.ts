@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  Optional,
   OnModuleDestroy,
   OnModuleInit,
 } from "@nestjs/common";
@@ -10,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { PrismaService } from "../database/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
+import { RazorpayXService } from "../payments/razorpayx.service";
 import {
   accountingDateForCapture,
   closeDeadlineUtc,
@@ -59,6 +61,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly payments: PaymentsService,
     private readonly config: ConfigService,
+    @Optional() private readonly razorpayX?: RazorpayXService,
   ) {
     this.concurrency = this.integerConfig(
       "FINANCIAL_WORKER_CONCURRENCY",
@@ -466,8 +469,12 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       holidayRows.map((row) => row.holiday_date.toISOString().slice(0, 10)),
     );
     const workingDays = this.integerConfig("SETTLEMENT_WORKING_DAYS", 2, 0, 10);
-    const provider =
+    const configuredProvider =
       this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED";
+    const provider =
+      configuredProvider === "RAZORPAYX"
+        ? `RAZORPAYX_${this.config.get<string>("RAZORPAYX_MODE") ?? "TEST"}`
+        : configuredProvider;
     const candidates = await this.prisma.$queryRaw<
       Array<{
         entry_id: string;
@@ -636,6 +643,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     if (this.booleanConfig("PAYOUT_KILL_SWITCH", true)) return;
     const provider =
       this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED";
+    if (provider === "RAZORPAYX") return this.razorpayX?.executePayouts();
     if (
       provider !== "FAKE" ||
       !this.booleanConfig("PAYOUT_FAKE_PROVIDER_ENABLED", false)
@@ -779,6 +787,11 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async reconcilePayouts(): Promise<void> {
+    if (
+      (this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED") ===
+      "RAZORPAYX"
+    )
+      return this.razorpayX?.reconcilePayouts();
     if (
       (this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED") !== "FAKE"
     )

@@ -30,4 +30,23 @@ describe("financial worker configuration", () => {
       }),
     ).toMatchObject({ SETTLEMENT_PROVIDER: "DISABLED" });
   });
+
+  it("requires isolated RazorpayX credentials and NEFT mode", () => {
+    expect(() =>
+      validateWorkerConfig({ ...base, SETTLEMENT_PROVIDER: "RAZORPAYX" }),
+    ).toThrow(/RAZORPAYX_KEY_ID/);
+    expect(
+      validateWorkerConfig({
+        ...base,
+        SETTLEMENT_PROVIDER: "RAZORPAYX",
+        RAZORPAYX_KEY_ID: "key",
+        RAZORPAYX_KEY_SECRET: "secret",
+        RAZORPAYX_ACCOUNT_NUMBER: "account",
+        RAZORPAYX_MODE: "TEST",
+        PAYOUT_MODE: "NEFT",
+        PAYOUT_AUTOMATION_ENABLED: "false",
+        PAYOUT_KILL_SWITCH: "true",
+      }),
+    ).toMatchObject({ RAZORPAYX_MODE: "TEST" });
+  });
 });

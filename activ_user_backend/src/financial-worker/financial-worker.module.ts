@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { DatabaseModule } from "../database/database.module";
 import { PaymentsService } from "../payments/payments.service";
+import { RazorpayXService } from "../payments/razorpayx.service";
 import { FinancialWorkerService } from "./financial-worker.service";
 
 export function validateWorkerConfig(config: Record<string, unknown>) {
@@ -15,9 +16,9 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
   if (config.SETTLEMENT_BATCH_MODE && config.SETTLEMENT_BATCH_MODE !== "DAILY")
     throw new Error("Only DAILY settlement batches are implemented");
   const provider = String(config.SETTLEMENT_PROVIDER ?? "DISABLED");
-  if (!["DISABLED", "FAKE"].includes(provider))
+  if (!["DISABLED", "FAKE", "RAZORPAYX"].includes(provider))
     throw new Error(
-      "Only DISABLED and FAKE settlement providers are implemented",
+      "Only DISABLED, FAKE and RAZORPAYX settlement providers are implemented",
     );
   if (provider === "FAKE" && config.PAYOUT_FAKE_PROVIDER_ENABLED !== "true")
     throw new Error(
@@ -25,6 +26,19 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
     );
   if (provider === "FAKE" && config.NODE_ENV === "production")
     throw new Error("The FAKE settlement provider is forbidden in production");
+  if (provider === "RAZORPAYX") {
+    for (const key of [
+      "RAZORPAYX_KEY_ID",
+      "RAZORPAYX_KEY_SECRET",
+      "RAZORPAYX_ACCOUNT_NUMBER",
+      "RAZORPAYX_MODE",
+    ])
+      if (!config[key]) throw new Error(`${key} is required for RazorpayX`);
+    if (!["TEST", "LIVE"].includes(String(config.RAZORPAYX_MODE)))
+      throw new Error("RAZORPAYX_MODE must be TEST or LIVE");
+    if (String(config.PAYOUT_MODE ?? "NEFT") !== "NEFT")
+      throw new Error("Only NEFT payouts are implemented");
+  }
   if (
     !["CONFIRMED", "FAILED", "REVERSED", "TIMEOUT"].includes(
       String(config.FAKE_PAYOUT_RESULT ?? "CONFIRMED"),
@@ -51,6 +65,6 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
     }),
     DatabaseModule,
   ],
-  providers: [PaymentsService, FinancialWorkerService],
+  providers: [PaymentsService, RazorpayXService, FinancialWorkerService],
 })
 export class FinancialWorkerModule {}

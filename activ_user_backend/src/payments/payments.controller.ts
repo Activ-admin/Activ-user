@@ -70,4 +70,17 @@ export class PaymentsController {
       request.rawBody ?? Buffer.from(""),
     );
   }
+
+  @Post("payments/webhook/razorpayx")
+  handleRazorpayXWebhook(
+    @Headers("x-razorpay-signature") signature: string,
+    @Headers("x-razorpay-event-id") eventId: string,
+    @Req() request: RawBodyRequest<Request>,
+  ) {
+    return this.payments.handleRazorpayXWebhook(
+      signature,
+      eventId,
+      request.rawBody ?? Buffer.from(""),
+    );
+  }
 }

@@ -51,19 +51,19 @@ The `financial_worker_jobs` rows, leases, retries, and source-state queries are.
 
 ## Runtime ownership
 
-| Job | Durable source / idempotency | Default interval | Failure recovery |
-|---|---|---:|---|
-| financial-ledger-posting | `financial_events.source_event_key` | 15s | bounded exponential backoff, stale lease |
-| payment-reconciliation | payment provider order + existing service | 30s | next database schedule |
-| webhook-recovery | durable webhook inbox lease | 30s | stale inbox lease |
-| refund-processing | refund row lock/provider refund ID | 30s | `SKIP LOCKED`, stable refund idempotency key |
-| refund-reconciliation | authoritative refund rows/exceptions | 5m | visible exception and next schedule |
-| venue-daily-close | unique journal membership | 1m | query unclosed entries after restart |
-| settlement-eligibility | journal/capture/calendar | 5m | recomputed from PostgreSQL |
-| settlement-batch-generation | unique journal allocation | 5m | advisory lock + unique allocation |
-| payout-execution | batch + persistent attempt key | 1m | UNKNOWN is reconciled, never re-keyed |
-| payout-reconciliation | persistent payout attempt | 5m | verified provider result only |
-| financial-exception-monitoring | unique exception key | 5m | repeatable upsert |
+| Job                            | Durable source / idempotency              | Default interval | Failure recovery                             |
+| ------------------------------ | ----------------------------------------- | ---------------: | -------------------------------------------- |
+| financial-ledger-posting       | `financial_events.source_event_key`       |              15s | bounded exponential backoff, stale lease     |
+| payment-reconciliation         | payment provider order + existing service |              30s | next database schedule                       |
+| webhook-recovery               | durable webhook inbox lease               |              30s | stale inbox lease                            |
+| refund-processing              | refund row lock/provider refund ID        |              30s | `SKIP LOCKED`, stable refund idempotency key |
+| refund-reconciliation          | authoritative refund rows/exceptions      |               5m | visible exception and next schedule          |
+| venue-daily-close              | unique journal membership                 |               1m | query unclosed entries after restart         |
+| settlement-eligibility         | journal/capture/calendar                  |               5m | recomputed from PostgreSQL                   |
+| settlement-batch-generation    | unique journal allocation                 |               5m | advisory lock + unique allocation            |
+| payout-execution               | batch + persistent attempt key            |               1m | UNKNOWN is reconciled, never re-keyed        |
+| payout-reconciliation          | persistent payout attempt                 |               5m | verified provider result only                |
+| financial-exception-monitoring | unique exception key                      |               5m | repeatable upsert                            |
 
 Intervals are stored in `financial_worker_jobs` and may be changed operationally
 without a deploy. Venue rows own their cutoff (21:00 IST by default).
@@ -95,10 +95,16 @@ switches.
   reconciliation. Completion requires verified provider evidence.
 
 `SETTLEMENT_PROVIDER=DISABLED`, `PAYOUT_AUTOMATION_ENABLED=false`, and
-`PAYOUT_KILL_SWITCH=true` are the safe defaults. Only a deterministic `FAKE`
-provider exists for non-production testing and startup rejects it when
-`NODE_ENV=production`. RazorpayX/Route live adapters are intentionally not
-implemented or enabled.
+`PAYOUT_KILL_SWITCH=true` are the safe defaults. The deterministic `FAKE`
+provider remains non-production-only. `RAZORPAYX` uses Contacts, Fund Accounts,
+live-only bank validation, account-balance verification, NEFT payout creation,
+status fetching, UTRs, and signed durable webhooks. Test and live provider IDs
+are stored in separate namespaces. Live automation remains operationally
+disabled until the blockers below are cleared.
+
+The public RazorpayX webhook is
+`POST /api/v1/payments/webhook/razorpayx`. It has no customer JWT guard and
+requires a valid `X-Razorpay-Signature` over the original request bytes.
 
 ## Local start
 
@@ -121,6 +127,12 @@ PAYOUT_KILL_SWITCH=true \
 SETTLEMENT_PROVIDER=DISABLED \
 npm run worker:dev
 ```
+
+For RazorpayX Test Mode, provide test keys and account number, set
+`SETTLEMENT_PROVIDER=RAZORPAYX`, `RAZORPAYX_MODE=TEST`, and `PAYOUT_MODE=NEFT`.
+Keep automation disabled while validating Contacts/Fund Accounts and signed
+webhooks. Razorpay does not offer penny-drop validation in Test Mode, so no
+test-mode validation call is attempted.
 
 Production-equivalent commands from the built image are `node dist/main.js`
 for the API and `node dist/worker.main.js` for the worker. The user image does
@@ -155,6 +167,7 @@ This code is not authorization to move money. Before live settlement, finance
 and legal must approve marketplace fund flow, RazorpayX or Route eligibility,
 commercial terms, beneficiary/KYC policy, tax and discount funding treatment,
 bank-holiday ownership, gateway-settlement evidence, payout funding checks,
-limits/approvals, and reconciliation procedures. Implement and sandbox-test the
-selected live provider adapter, including timeout/reversal evidence, before
-changing the safe defaults.
+limits/approvals, static outbound IP allowlisting, API access/approval workflow,
+and reconciliation procedures. Complete provider Test Mode acceptance and a
+finance-approved Live Mode penny-drop/payout drill before changing the safe
+defaults.

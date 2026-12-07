@@ -1,0 +1,764 @@
+import { Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { PrismaService } from "../database/prisma.service";
+
+type Mode = "TEST" | "LIVE";
+type Payout = {
+  id?: string;
+  fund_account_id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+  utr?: string | null;
+  created_at?: number;
+  status_details?: unknown;
+  error?: unknown;
+};
+type Validation = {
+  id?: string;
+  status?: string;
+  fund_account?: { id?: string };
+  validation_results?: { account_status?: string; registered_name?: string };
+  results?: { account_status?: string; registered_name?: string };
+  status_details?: unknown;
+};
+
+export function razorpayXTransition(
+  currentStatus: string,
+  currentEventAt: Date | null,
+  providerStatus: string,
+  eventAt: Date,
+) {
+  const status = providerStatus.toLowerCase();
+  const terminal = status === "processed" || status === "reversed";
+  const failed = ["failed", "rejected", "cancelled"].includes(status);
+  if (currentEventAt && currentEventAt > eventAt && status !== "reversed")
+    return null;
+  if (
+    !terminal &&
+    !failed &&
+    ["CONFIRMED", "REVERSED", "FAILED"].includes(currentStatus)
+  )
+    return null;
+  if (failed && ["CONFIRMED", "REVERSED"].includes(currentStatus)) return null;
+  if (status === "processed" && currentStatus === "REVERSED") return null;
+  return {
+    terminal,
+    failed,
+    localStatus:
+      status === "reversed"
+        ? "REVERSED"
+        : status === "processed"
+          ? "CONFIRMED"
+          : failed
+            ? "FAILED"
+            : "UNKNOWN",
+    batchStatus:
+      status === "reversed"
+        ? "REVERSED"
+        : status === "processed"
+          ? "COMPLETED"
+          : failed
+            ? "FAILED"
+            : "UNKNOWN",
+  };
+}
+
+class RazorpayXError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly payload?: unknown,
+  ) {
+    super(message);
+  }
+
+  get uncertain() {
+    return (
+      this.status === null ||
+      this.status === 408 ||
+      this.status === 429 ||
+      this.status >= 500
+    );
+  }
+}
+
+@Injectable()
+export class RazorpayXService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  provider(): string {
+    return `RAZORPAYX_${this.mode()}`;
+  }
+
+  async executePayouts(): Promise<void> {
+    if (!this.enabled()) return;
+    await this.submitRecoverableAttempts();
+    for (let count = 0; count < 20; count += 1) {
+      const candidate = await this.prisma.$queryRaw<
+        Array<{ id: string; bank_account_id: string; amount_paise: bigint }>
+      >`
+        SELECT id, bank_account_id, amount_paise FROM settlement_batches
+        WHERE status = 'READY' AND provider = ${this.provider()} AND eligibility_at <= now()
+        ORDER BY eligibility_at LIMIT 1`;
+      if (!candidate[0]) return;
+      const fundAccountId = await this.ensureBeneficiary(
+        candidate[0].bank_account_id,
+      );
+      if (!fundAccountId) return;
+      if (!(await this.hasFunding(candidate[0].amount_paise))) return;
+
+      const prepared = await this.prepareAttempt(
+        candidate[0].id,
+        fundAccountId,
+      );
+      if (!prepared) continue;
+      await this.submitAttempt(prepared);
+    }
+  }
+
+  async reconcilePayouts(): Promise<void> {
+    if (!this.configured()) return;
+    await this.submitRecoverableAttempts();
+    const attempts = await this.prisma.$queryRaw<
+      Array<{ id: string; provider_reference: string }>
+    >`
+      SELECT id, provider_reference FROM payout_attempts
+      WHERE provider = ${this.provider()} AND provider_reference IS NOT NULL
+        AND (status = 'UNKNOWN' OR (status = 'CONFIRMED'
+          AND updated_at > now() - interval '30 days'
+          AND (last_reconciled_at IS NULL OR last_reconciled_at < now() - interval '1 hour')))
+      ORDER BY COALESCE(last_reconciled_at, created_at) LIMIT 50`;
+    for (const attempt of attempts) {
+      try {
+        const payout = await this.request<Payout>(
+          `/payouts/${encodeURIComponent(attempt.provider_reference)}`,
+        );
+        await this.applyPayout(payout, new Date());
+        await this.prisma
+          .$executeRaw`UPDATE payout_attempts SET last_reconciled_at = now()
+          WHERE id = ${attempt.id}::uuid`;
+      } catch (error) {
+        if (!(error instanceof RazorpayXError) || !error.uncertain) throw error;
+      }
+    }
+  }
+
+  async processWebhook(event: {
+    event?: string;
+    created_at?: number;
+    payload?: Record<string, { entity?: unknown }>;
+  }): Promise<void> {
+    if (event.event?.startsWith("payout.")) {
+      const payout = event.payload?.payout?.entity as Payout | undefined;
+      if (payout?.id)
+        await this.applyPayout(
+          payout,
+          this.dateFromEpoch(event.created_at) ?? new Date(),
+        );
+      return;
+    }
+    if (event.event?.startsWith("fund_account.validation.")) {
+      const validation = event.payload?.["fund_account.validation"]?.entity as
+        Validation | undefined;
+      if (validation) await this.applyValidation(validation, event.event);
+    }
+  }
+
+  private enabled(): boolean {
+    return (
+      this.config.get<string>("PAYOUT_AUTOMATION_ENABLED") === "true" &&
+      this.config.get<string>("PAYOUT_KILL_SWITCH") === "false" &&
+      this.config.get<string>("SETTLEMENT_PROVIDER") === "RAZORPAYX" &&
+      this.configured()
+    );
+  }
+
+  private configured(): boolean {
+    return Boolean(
+      this.config.get<string>("RAZORPAYX_KEY_ID") &&
+      this.config.get<string>("RAZORPAYX_KEY_SECRET") &&
+      this.config.get<string>("RAZORPAYX_ACCOUNT_NUMBER"),
+    );
+  }
+
+  private mode(): Mode {
+    const mode = this.config.get<string>("RAZORPAYX_MODE") ?? "TEST";
+    if (mode !== "TEST" && mode !== "LIVE")
+      throw new Error("RAZORPAYX_MODE must be TEST or LIVE");
+    return mode;
+  }
+
+  private async ensureBeneficiary(bankId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        version: number;
+        partner_id: string;
+        legal_name: string;
+        account_holder_name: string;
+        account_number: string;
+        ifsc_code: string;
+        razorpayx_mode: string | null;
+        razorpayx_contact_id: string | null;
+        razorpayx_fund_account_id: string | null;
+        razorpayx_validation_id: string | null;
+        razorpayx_validation_status: string | null;
+      }>
+    >`
+      SELECT bank.id, bank.version, bank.partner_id, partner.legal_name,
+        bank.account_holder_name, bank.account_number, bank.ifsc_code,
+        bank.razorpayx_mode, bank.razorpayx_contact_id,
+        bank.razorpayx_fund_account_id, bank.razorpayx_validation_id,
+        bank.razorpayx_validation_status
+      FROM partner_bank_accounts bank JOIN partners partner ON partner.id = bank.partner_id
+      WHERE bank.id = ${bankId}::uuid AND bank.status = 'APPROVED'
+        AND bank.beneficiary_approved_at IS NOT NULL`;
+    const bank = rows[0];
+    if (!bank) return null;
+    const mode = this.mode();
+    let contactId =
+      bank.razorpayx_mode === mode ? bank.razorpayx_contact_id : null;
+    let fundAccountId =
+      bank.razorpayx_mode === mode ? bank.razorpayx_fund_account_id : null;
+    let validationId =
+      bank.razorpayx_mode === mode ? bank.razorpayx_validation_id : null;
+    let validationStatus =
+      bank.razorpayx_mode === mode ? bank.razorpayx_validation_status : null;
+
+    if (!contactId) {
+      const contact = await this.request<{ id?: string }>("/contacts", {
+        method: "POST",
+        body: {
+          name: bank.legal_name.slice(0, 50),
+          type: "vendor",
+          reference_id: bank.partner_id,
+          notes: { partnerId: bank.partner_id },
+        },
+      });
+      if (!contact.id) throw new Error("RazorpayX contact response has no id");
+      contactId = contact.id;
+      await this.updateBank(bank.id, bank.version, {
+        mode,
+        contactId,
+        fundAccountId: null,
+        validationId: null,
+        validationStatus: null,
+        validationResult: null,
+        validatedAt: null,
+      });
+    }
+    if (!fundAccountId) {
+      const fund = await this.request<{ id?: string }>("/fund_accounts", {
+        method: "POST",
+        body: {
+          contact_id: contactId,
+          account_type: "bank_account",
+          bank_account: {
+            name: bank.account_holder_name,
+            ifsc: bank.ifsc_code,
+            account_number: bank.account_number,
+          },
+        },
+      });
+      if (!fund.id)
+        throw new Error("RazorpayX fund account response has no id");
+      fundAccountId = fund.id;
+      await this.updateBank(bank.id, bank.version, {
+        mode,
+        contactId,
+        fundAccountId,
+        validationId: null,
+        validationStatus: null,
+        validationResult: null,
+        validatedAt: null,
+      });
+    }
+
+    // Razorpay documents penny-drop validation as unavailable in Test Mode.
+    if (mode === "TEST") {
+      await this.updateBank(bank.id, bank.version, {
+        mode,
+        contactId,
+        fundAccountId,
+        validationId: null,
+        validationStatus: "TEST_MODE_UNAVAILABLE",
+        validationResult: null,
+        validatedAt: null,
+      });
+      return fundAccountId;
+    }
+
+    if (!validationId) {
+      const validation = await this.request<Validation>(
+        "/fund_accounts/validations",
+        {
+          method: "POST",
+          body: {
+            account_number: this.accountNumber(),
+            fund_account: { id: fundAccountId },
+            amount: 100,
+            currency: "INR",
+            notes: { bankAccountId: bank.id },
+          },
+        },
+      );
+      if (!validation.id)
+        throw new Error("RazorpayX validation response has no id");
+      validationId = validation.id;
+      validationStatus = validation.status ?? "created";
+      await this.applyValidation(validation, undefined, bank.id);
+    } else if (validationStatus !== "completed") {
+      await this.applyValidation(
+        await this.request<Validation>(
+          `/fund_accounts/validations/${encodeURIComponent(validationId)}`,
+        ),
+      );
+    }
+    const current = await this.prisma.$queryRaw<
+      Array<{ status: string | null }>
+    >`
+      SELECT razorpayx_validation_status status FROM partner_bank_accounts
+      WHERE id = ${bank.id}::uuid AND version = ${bank.version}`;
+    return current[0]?.status === "completed" ? fundAccountId : null;
+  }
+
+  private async updateBank(
+    bankId: string,
+    version: number,
+    value: {
+      mode: Mode;
+      contactId: string | null;
+      fundAccountId: string | null;
+      validationId: string | null;
+      validationStatus: string | null;
+      validationResult: unknown;
+      validatedAt: Date | null;
+    },
+  ) {
+    await this.prisma.$executeRaw`
+      UPDATE partner_bank_accounts SET razorpayx_mode = ${value.mode},
+        razorpayx_contact_id = ${value.contactId},
+        razorpayx_fund_account_id = ${value.fundAccountId},
+        razorpayx_validation_id = ${value.validationId},
+        razorpayx_validation_status = ${value.validationStatus},
+        razorpayx_validation_result = ${JSON.stringify(value.validationResult)}::jsonb,
+        razorpayx_validated_at = ${value.validatedAt}
+      WHERE id = ${bankId}::uuid AND version = ${version}`;
+  }
+
+  private async applyValidation(
+    validation: Validation,
+    event?: string,
+    knownBankId?: string,
+  ): Promise<void> {
+    const results = validation.validation_results ?? validation.results;
+    const accountStatus = results?.account_status?.toLowerCase();
+    const completed =
+      (event === "fund_account.validation.completed" ||
+        validation.status === "completed") &&
+      (accountStatus === "active" || accountStatus === "valid");
+    const failed =
+      event === "fund_account.validation.failed" ||
+      validation.status === "failed" ||
+      (validation.status === "completed" && !completed);
+    const status = completed
+      ? "completed"
+      : failed
+        ? "failed"
+        : (validation.status ?? "created");
+    const fundId = validation.fund_account?.id;
+    await this.prisma.$executeRaw`
+      UPDATE partner_bank_accounts SET
+        razorpayx_validation_id = COALESCE(${validation.id ?? null}, razorpayx_validation_id),
+        razorpayx_validation_status = ${status},
+        razorpayx_validation_result = ${JSON.stringify(validation)}::jsonb,
+        razorpayx_validated_at = ${completed ? new Date() : null}
+      WHERE razorpayx_mode = ${this.mode()}
+        AND (${knownBankId ?? null}::uuid IS NOT NULL AND id = ${knownBankId ?? null}::uuid
+          OR ${validation.id ?? null} IS NOT NULL AND razorpayx_validation_id = ${validation.id ?? null}
+          OR ${fundId ?? null} IS NOT NULL AND razorpayx_fund_account_id = ${fundId ?? null})`;
+  }
+
+  private async hasFunding(amount: bigint): Promise<boolean> {
+    const balances = await this.request<{
+      items?: Array<{
+        account_number?: string;
+        currency?: string;
+        available_amount?: number;
+      }>;
+    }>("/banking_balances");
+    const balance = balances.items?.find(
+      (item) =>
+        item.account_number === this.accountNumber() && item.currency === "INR",
+    );
+    if (!balance || !Number.isSafeInteger(balance.available_amount))
+      throw new Error("RazorpayX account balance was not returned");
+    return BigInt(balance.available_amount!) >= amount;
+  }
+
+  private async prepareAttempt(batchId: string, fundAccountId: string) {
+    const minimum = BigInt(
+      this.integerConfig("MINIMUM_PAYOUT_PAISE", 100, 1, 10_000_000),
+    );
+    const dailyLimit = BigInt(
+      this.integerConfig(
+        "DAILY_PAYOUT_LIMIT_PAISE",
+        10_000_000,
+        1,
+        2_000_000_000,
+      ),
+    );
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('activ:daily-payout-limit'))`;
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          amount_paise: bigint;
+          payout_limit_paise: bigint | null;
+        }>
+      >`
+        SELECT batch.id, batch.amount_paise, partner.payout_limit_paise
+        FROM settlement_batches batch
+        JOIN partner_bank_accounts bank ON bank.id = batch.bank_account_id
+          AND bank.version = batch.bank_account_version AND bank.status = 'APPROVED'
+          AND bank.beneficiary_approved_at IS NOT NULL
+          AND bank.razorpayx_mode = ${this.mode()}
+          AND bank.razorpayx_fund_account_id = ${fundAccountId}
+        JOIN partners partner ON partner.id = batch.partner_id AND partner.status = 'ACTIVE'
+        WHERE batch.id = ${batchId}::uuid AND batch.status = 'READY'
+          AND batch.provider = ${this.provider()} AND batch.eligibility_at <= now()
+        FOR UPDATE OF batch SKIP LOCKED`;
+      const batch = rows[0];
+      if (!batch) return null;
+      await tx.$queryRaw`
+        SELECT booking.id FROM bookings booking
+        JOIN settlement_allocations allocation ON allocation.booking_id = booking.id
+        WHERE allocation.batch_id = ${batch.id}::uuid FOR UPDATE OF booking`;
+      const refunds = await tx.$queryRaw<Array<{ exists: boolean }>>`
+        SELECT EXISTS(SELECT 1 FROM refunds refund
+          JOIN settlement_allocations allocation ON allocation.booking_id = refund.booking_id
+          WHERE allocation.batch_id = ${batch.id}::uuid
+            AND refund.status IN ('PENDING','PROCESSING','PROCESSED','EXCEPTION_REVIEW')) exists`;
+      if (refunds[0]?.exists) {
+        await tx.$executeRaw`UPDATE settlement_batches SET status = 'HELD',
+          hold_reason = 'REFUND_AFTER_ALLOCATION', updated_at = now()
+          WHERE id = ${batch.id}::uuid`;
+        return null;
+      }
+      const paid = await tx.$queryRaw<Array<{ total: bigint }>>`
+        SELECT COALESCE(sum(amount_paise), 0)::bigint total FROM settlement_batches
+        WHERE status IN ('PROCESSING','UNKNOWN','COMPLETED')
+          AND updated_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`;
+      const reason =
+        batch.amount_paise < minimum
+          ? "BELOW_MINIMUM_PAYOUT"
+          : batch.payout_limit_paise !== null &&
+              batch.amount_paise > batch.payout_limit_paise
+            ? "PARTNER_PAYOUT_LIMIT"
+            : (paid[0]?.total ?? 0n) + batch.amount_paise > dailyLimit
+              ? "DAILY_PAYOUT_LIMIT"
+              : null;
+      if (reason) {
+        await tx.$executeRaw`UPDATE settlement_batches SET status = 'HELD',
+          hold_reason = ${reason}, updated_at = now() WHERE id = ${batch.id}::uuid`;
+        return null;
+      }
+      const attemptId = randomUUID();
+      const attemptNumberRows = await tx.$queryRaw<Array<{ next: number }>>`
+        SELECT COALESCE(max(attempt_number), 0)::int + 1 next FROM payout_attempts
+        WHERE batch_id = ${batch.id}::uuid`;
+      const attemptNumber = attemptNumberRows[0]?.next ?? 1;
+      const idempotencyKey = `act-${attemptId.replaceAll("-", "")}`;
+      await tx.$executeRaw`INSERT INTO payout_attempts
+        (id, batch_id, attempt_number, idempotency_key, provider, status)
+        VALUES (${attemptId}::uuid, ${batch.id}::uuid, ${attemptNumber},
+          ${idempotencyKey}, ${this.provider()}, 'CREATED')`;
+      await tx.$executeRaw`UPDATE settlement_batches SET status = 'PROCESSING',
+        hold_reason = NULL, updated_at = now() WHERE id = ${batch.id}::uuid`;
+      return { id: attemptId, idempotencyKey };
+    });
+  }
+
+  private async submitRecoverableAttempts(): Promise<void> {
+    const rows = await this.prisma.$queryRaw<
+      Array<{ id: string; idempotency_key: string }>
+    >`
+      SELECT attempt.id, attempt.idempotency_key FROM payout_attempts attempt
+      JOIN settlement_batches batch ON batch.id = attempt.batch_id
+      WHERE attempt.provider = ${this.provider()}
+        AND attempt.status IN ('CREATED','REQUESTING','UNKNOWN')
+        AND attempt.provider_reference IS NULL
+        AND batch.status IN ('PROCESSING','UNKNOWN')
+      ORDER BY attempt.created_at LIMIT 20`;
+    for (const row of rows)
+      await this.submitAttempt({
+        id: row.id,
+        idempotencyKey: row.idempotency_key,
+      });
+  }
+
+  private async submitAttempt(attempt: {
+    id: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        batch_id: string;
+        amount_paise: bigint;
+        currency: string;
+        fund_account_id: string;
+      }>
+    >`
+      UPDATE payout_attempts attempt SET status = 'REQUESTING', updated_at = now()
+      FROM settlement_batches batch, partner_bank_accounts bank
+      WHERE attempt.id = ${attempt.id}::uuid AND attempt.batch_id = batch.id
+        AND bank.id = batch.bank_account_id AND bank.version = batch.bank_account_version
+        AND attempt.provider = ${this.provider()}
+        AND attempt.status IN ('CREATED','REQUESTING','UNKNOWN')
+        AND attempt.provider_reference IS NULL
+      RETURNING batch.id batch_id, batch.amount_paise, batch.currency,
+        bank.razorpayx_fund_account_id fund_account_id`;
+    const row = rows[0];
+    if (!row) return;
+    try {
+      const payout = await this.request<Payout>("/payouts", {
+        method: "POST",
+        idempotencyKey: attempt.idempotencyKey,
+        body: {
+          account_number: this.accountNumber(),
+          fund_account_id: row.fund_account_id,
+          amount: Number(row.amount_paise),
+          currency: row.currency,
+          mode: this.payoutMode(),
+          purpose: "payout",
+          queue_if_low_balance: false,
+          reference_id: row.batch_id,
+          narration: "ACTIV Partner Settlement",
+          notes: { settlementBatchId: row.batch_id },
+        },
+      });
+      if (!payout.id) throw new Error("RazorpayX payout response has no id");
+      await this.prisma
+        .$executeRaw`UPDATE payout_attempts SET provider_reference = ${payout.id}
+        WHERE id = ${attempt.id}::uuid AND provider_reference IS NULL`;
+      await this.applyPayout(
+        payout,
+        this.dateFromEpoch(payout.created_at) ?? new Date(),
+      );
+    } catch (error) {
+      const uncertain = !(error instanceof RazorpayXError) || error.uncertain;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE payout_attempts SET status = ${uncertain ? "UNKNOWN" : "FAILED"},
+          error = ${error instanceof Error ? error.message.slice(0, 1000) : "RazorpayX request failed"},
+          provider_payload = ${JSON.stringify(error instanceof RazorpayXError ? error.payload : null)}::jsonb,
+          updated_at = now() WHERE id = ${attempt.id}::uuid`;
+        await tx.$executeRaw`UPDATE settlement_batches SET status = ${uncertain ? "UNKNOWN" : "FAILED"},
+          hold_reason = ${uncertain ? null : "PROVIDER_REJECTED"}, updated_at = now()
+          WHERE id = ${row.batch_id}::uuid`;
+      });
+    }
+  }
+
+  private async applyPayout(payout: Payout, eventAt: Date): Promise<void> {
+    if (!payout.id || !payout.status) return;
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        batch_id: string;
+        amount_paise: bigint;
+        currency: string;
+        partner_id: string;
+        fund_account_id: string;
+      }>
+    >`
+      SELECT attempt.id, attempt.batch_id, batch.amount_paise, batch.currency,
+        batch.partner_id, bank.razorpayx_fund_account_id fund_account_id
+      FROM payout_attempts attempt JOIN settlement_batches batch ON batch.id = attempt.batch_id
+      JOIN partner_bank_accounts bank ON bank.id = batch.bank_account_id
+      WHERE attempt.provider = ${this.provider()} AND attempt.provider_reference = ${payout.id}`;
+    const attempt = rows[0];
+    if (!attempt) return;
+    if (
+      payout.amount !== Number(attempt.amount_paise) ||
+      payout.currency !== attempt.currency ||
+      payout.fund_account_id !== attempt.fund_account_id
+    ) {
+      await this.prisma.$executeRaw`INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+        VALUES (${randomUUID()}::uuid, ${`payout-evidence:${attempt.id}`},
+          'PAYOUT_EVIDENCE_MISMATCH', 'CRITICAL', 'payout_attempt', ${attempt.id},
+          ${JSON.stringify(payout)}::jsonb) ON CONFLICT (exception_key) DO UPDATE
+          SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+      return;
+    }
+    const status = payout.status.toLowerCase();
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{ status: string; provider_event_at: Date | null }>
+      >`SELECT status, provider_event_at FROM payout_attempts
+        WHERE id = ${attempt.id}::uuid FOR UPDATE`;
+      const current = locked[0];
+      if (!current) return;
+      const transition = razorpayXTransition(
+        current.status,
+        current.provider_event_at,
+        status,
+        eventAt,
+      );
+      if (!transition) return;
+
+      if (transition.terminal)
+        await this.postTerminalLedger(tx, attempt, status === "reversed");
+      await tx.$executeRaw`UPDATE payout_attempts SET status = ${transition.localStatus},
+        provider_status = ${status}, provider_event_at = ${eventAt},
+        provider_payload = ${JSON.stringify(payout)}::jsonb,
+        bank_utr = COALESCE(${payout.utr ?? null}, bank_utr),
+        error = ${transition.failed ? JSON.stringify(payout.status_details ?? payout.error ?? status) : null},
+        updated_at = now() WHERE id = ${attempt.id}::uuid`;
+      await tx.$executeRaw`UPDATE settlement_batches SET status = ${transition.batchStatus},
+        hold_reason = ${transition.failed ? "PROVIDER_REJECTED" : null}, updated_at = now()
+        WHERE id = ${attempt.batch_id}::uuid`;
+    });
+  }
+
+  private async postTerminalLedger(
+    tx: Prisma.TransactionClient,
+    attempt: {
+      id: string;
+      batch_id: string;
+      amount_paise: bigint;
+      currency: string;
+      partner_id: string;
+    },
+    reversed: boolean,
+  ) {
+    const source = `${reversed ? "payout-reversed" : "payout-completed"}:${attempt.id}`;
+    const existing = await tx.$queryRaw<Array<{ exists: boolean }>>`
+      SELECT EXISTS(SELECT 1 FROM financial_journal_entries
+        WHERE source_event_key = ${source}) exists`;
+    if (existing[0]?.exists) return;
+    const allocation = await tx.$queryRaw<
+      Array<{ booking_id: string; venue_id: string }>
+    >`
+      SELECT booking_id, venue_id FROM settlement_allocations
+      WHERE batch_id = ${attempt.batch_id}::uuid ORDER BY created_at LIMIT 1`;
+    if (!allocation[0]) throw new Error("Payout batch has no allocation");
+    const completed = reversed
+      ? await tx.$queryRaw<Array<{ exists: boolean }>>`
+          SELECT EXISTS(SELECT 1 FROM financial_journal_entries
+            WHERE source_event_key = ${`payout-completed:${attempt.id}`}) exists`
+      : [{ exists: false }];
+    const entryId = randomUUID();
+    await tx.$executeRaw`INSERT INTO financial_journal_entries
+      (id, source_event_key, event_type, booking_id, venue_id, partner_id,
+       currency, occurred_at, discount_funding, tax_treatment, payout_eligible)
+      VALUES (${entryId}::uuid, ${source}, ${reversed ? "PAYOUT_REVERSED" : "PAYOUT_COMPLETED"},
+        ${allocation[0].booking_id}::uuid, ${allocation[0].venue_id}::uuid,
+        ${attempt.partner_id}::uuid, ${attempt.currency}, now(), 'NONE', 'NOT_APPLICABLE', false)`;
+    const debitAccount =
+      reversed && completed[0]?.exists
+        ? "COMPLETED_PAYOUT"
+        : "SETTLEMENT_ALLOCATION";
+    await this.insertPostings(tx, entryId, attempt.currency, [
+      { account: debitAccount, amount: attempt.amount_paise },
+      {
+        account: reversed ? "REVERSAL" : "COMPLETED_PAYOUT",
+        amount: -attempt.amount_paise,
+      },
+    ]);
+  }
+
+  private async insertPostings(
+    tx: Prisma.TransactionClient,
+    entryId: string,
+    currency: string,
+    postings: Array<{ account: string; amount: bigint }>,
+  ) {
+    for (const posting of postings)
+      await tx.$executeRaw`INSERT INTO financial_postings
+        (id, journal_entry_id, account, amount_paise, currency)
+        VALUES (${randomUUID()}::uuid, ${entryId}::uuid, ${posting.account},
+          ${posting.amount}, ${currency})`;
+  }
+
+  private accountNumber(): string {
+    const value = this.config.get<string>("RAZORPAYX_ACCOUNT_NUMBER");
+    if (!value) throw new Error("RAZORPAYX_ACCOUNT_NUMBER is required");
+    return value;
+  }
+
+  private payoutMode(): string {
+    const mode = this.config.get<string>("PAYOUT_MODE") ?? "NEFT";
+    if (mode !== "NEFT") throw new Error("Only NEFT payouts are implemented");
+    return mode;
+  }
+
+  private async request<T>(
+    path: string,
+    options: { method?: string; body?: unknown; idempotencyKey?: string } = {},
+  ): Promise<T> {
+    const key = this.config.get<string>("RAZORPAYX_KEY_ID");
+    const secret = this.config.get<string>("RAZORPAYX_KEY_SECRET");
+    if (!key || !secret) throw new Error("RazorpayX credentials are required");
+    let response: Response;
+    try {
+      response = await fetch(`https://api.razorpay.com/v1${path}`, {
+        method: options.method ?? "GET",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`,
+          "Content-Type": "application/json",
+          ...(options.idempotencyKey
+            ? { "X-Payout-Idempotency": options.idempotencyKey }
+            : {}),
+        },
+        body:
+          options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (error) {
+      throw new RazorpayXError(
+        error instanceof Error ? error.message : "RazorpayX request failed",
+        null,
+      );
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok)
+      throw new RazorpayXError(
+        `RazorpayX request failed with status ${response.status}`,
+        response.status,
+        payload,
+      );
+    return payload as T;
+  }
+
+  private integerConfig(
+    key: string,
+    fallback: number,
+    minimum: number,
+    maximum: number,
+  ) {
+    const value = Number(this.config.get<string>(key) ?? fallback);
+    if (!Number.isInteger(value) || value < minimum || value > maximum)
+      throw new Error(
+        `${key} must be an integer between ${minimum} and ${maximum}`,
+      );
+    return value;
+  }
+
+  private dateFromEpoch(value: number | undefined): Date | null {
+    return Number.isInteger(value) && Number(value) > 0
+      ? new Date(Number(value) * 1000)
+      : null;
+  }
+}

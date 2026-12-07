@@ -1,10 +1,26 @@
 import { PaymentsService } from "./payments.service";
-import { PaymentStatus, RefundStatus } from "@prisma/client";
+import { PaymentStatus, Prisma, RefundStatus } from "@prisma/client";
+import { createHash, createHmac } from "node:crypto";
 
 const serviceWith = (prisma: any) =>
   new PaymentsService(prisma, {
     get: jest.fn((_key: string, fallback?: unknown) => fallback),
   } as any);
+
+const razorpayXServiceWith = (prisma: any, adapter: any, secret = "secret") =>
+  new PaymentsService(
+    prisma,
+    {
+      get: jest.fn((key: string, fallback?: unknown) =>
+        key === "RAZORPAYX_WEBHOOK_SECRET"
+          ? secret
+          : key === "RAZORPAYX_MODE"
+            ? "TEST"
+            : fallback,
+      ),
+    } as any,
+    adapter,
+  );
 
 describe("PaymentsService booking references", () => {
   it("reads the canonical booking_reference sequence without creating a new reference on read", async () => {
@@ -198,6 +214,79 @@ describe("PaymentsService durable webhook claims", () => {
         }),
       }),
     );
+  });
+});
+
+describe("PaymentsService RazorpayX webhook security", () => {
+  const raw = Buffer.from(
+    JSON.stringify({
+      event: "payout.pending",
+      payload: { payout: { entity: { id: "pout_test", status: "pending" } } },
+      created_at: 1_797_000_000,
+    }),
+  );
+
+  it("rejects missing and invalid signatures before persistence", async () => {
+    const prisma = { paymentWebhookEvent: { create: jest.fn() } };
+    const service = razorpayXServiceWith(prisma, {});
+    await expect(
+      service.handleRazorpayXWebhook(undefined, "evt", raw),
+    ).rejects.toThrow(/invalid razorpayx webhook/i);
+    await expect(
+      service.handleRazorpayXWebhook("invalid", "evt", raw),
+    ).rejects.toThrow(/invalid razorpayx webhook/i);
+    expect(prisma.paymentWebhookEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("persists and processes a correctly signed raw body", async () => {
+    const adapter = { processWebhook: jest.fn().mockResolvedValue(undefined) };
+    const prisma: any = {
+      paymentWebhookEvent: {
+        create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([
+          { payload: JSON.parse(raw.toString()), attempt_count: 1 },
+        ]),
+    };
+    const service = razorpayXServiceWith(prisma, adapter);
+    const signature = createHmac("sha256", "secret").update(raw).digest("hex");
+
+    await expect(
+      service.handleRazorpayXWebhook(signature, "evt_valid", raw),
+    ).resolves.toEqual({ received: true, processing: false });
+    expect(prisma.paymentWebhookEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ provider: "razorpayx:TEST" }),
+      }),
+    );
+    expect(adapter.processWebhook).toHaveBeenCalledTimes(1);
+  });
+
+  it("acknowledges an identical duplicate without processing twice", async () => {
+    const hash = createHash("sha256").update(raw).digest("hex");
+    const duplicate = new Prisma.PrismaClientKnownRequestError("duplicate", {
+      code: "P2002",
+      clientVersion: "test",
+    });
+    const adapter = { processWebhook: jest.fn() };
+    const prisma: any = {
+      paymentWebhookEvent: {
+        create: jest.fn().mockRejectedValue(duplicate),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ payloadHash: hash, status: "PROCESSED" }),
+      },
+    };
+    const service = razorpayXServiceWith(prisma, adapter);
+    const signature = createHmac("sha256", "secret").update(raw).digest("hex");
+
+    await expect(
+      service.handleRazorpayXWebhook(signature, "evt_duplicate", raw),
+    ).resolves.toEqual({ received: true, status: "PROCESSED" });
+    expect(adapter.processWebhook).not.toHaveBeenCalled();
   });
 });
 

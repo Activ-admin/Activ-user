@@ -52,6 +52,17 @@ import { ScheduleModule } from "@nestjs/schedule";
                   `${key} is required in production when DEMO_PAYMENT is not true`,
                 );
           }
+          if (config.SETTLEMENT_PROVIDER === "RAZORPAYX") {
+            for (const key of [
+              "RAZORPAYX_KEY_ID",
+              "RAZORPAYX_KEY_SECRET",
+              "RAZORPAYX_ACCOUNT_NUMBER",
+              "RAZORPAYX_WEBHOOK_SECRET",
+              "RAZORPAYX_MODE",
+            ])
+              if (!config[key])
+                throw new Error(`${key} is required for RazorpayX`);
+          }
           if (config.DEMO_OTP !== "true") {
             for (const key of [
               "OTP_PROVIDER_API_KEY",

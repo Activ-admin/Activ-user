@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -23,6 +24,7 @@ import {
 } from "node:crypto";
 import { PrismaService } from "../database/prisma.service";
 import { timePerfStage, timeSyncPerfStage } from "../common/perf-timing";
+import { RazorpayXService } from "./razorpayx.service";
 
 type Quote = {
   subtotal: number;
@@ -51,6 +53,7 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional() private readonly razorpayX?: RazorpayXService,
   ) {
     const keyId = config.get<string>("RAZORPAY_KEY_ID");
     const keySecret = config.get<string>("RAZORPAY_KEY_SECRET");
@@ -584,6 +587,81 @@ export class PaymentsService {
     return { received: true, processing: !processed };
   }
 
+  async handleRazorpayXWebhook(
+    signature: string | undefined,
+    eventId: string | undefined,
+    rawBody: Buffer,
+  ) {
+    const secret = this.config.get<string>("RAZORPAYX_WEBHOOK_SECRET");
+    if (!signature || !secret)
+      throw new UnauthorizedException("Invalid RazorpayX webhook");
+    const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+    if (
+      expected.length !== signature.length ||
+      !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+    )
+      throw new UnauthorizedException("Invalid RazorpayX webhook");
+    if (!eventId) throw new BadRequestException("Missing webhook event id");
+    let event: {
+      event?: string;
+      created_at?: number;
+      payload?: Record<string, { entity?: unknown }>;
+    };
+    try {
+      event = JSON.parse(rawBody.toString()) as typeof event;
+    } catch {
+      throw new BadRequestException("Invalid webhook payload");
+    }
+    const supported = new Set([
+      "payout.reversed",
+      "payout.processed",
+      "payout.pending",
+      "payout.updated",
+      "payout.queued",
+      "payout.initiated",
+      "payout.rejected",
+      "fund_account.validation.completed",
+      "fund_account.validation.failed",
+    ]);
+    if (!event.event || !supported.has(event.event)) return { received: true };
+
+    const provider = this.razorpayXWebhookProvider();
+    const payloadHash = createHash("sha256").update(rawBody).digest("hex");
+    try {
+      await this.prisma.paymentWebhookEvent.create({
+        data: {
+          provider,
+          eventId,
+          payloadHash,
+          payload: event as Prisma.InputJsonValue,
+          status: "RECEIVED",
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const prior = await this.prisma.paymentWebhookEvent.findUnique({
+          where: { provider_eventId: { provider, eventId } },
+        });
+        if (!prior || prior.payloadHash !== payloadHash)
+          throw new ConflictException(
+            "Webhook event identity was reused with different payload",
+          );
+        if (
+          prior.status === "PROCESSED" ||
+          prior.status === "RECONCILIATION_REQUIRED"
+        )
+          return { received: true, status: prior.status };
+      } else {
+        throw error;
+      }
+    }
+    const processed = await this.processInboxEvent(provider, eventId, true);
+    return { received: true, processing: !processed };
+  }
+
   private async processInboxEvent(
     provider: string,
     eventId: string,
@@ -608,8 +686,14 @@ export class PaymentsService {
     `;
     if (!claimed[0]) return false;
     try {
-      await this.processRazorpayWebhook(claimed[0].payload as any, eventId);
-      await this.finishWebhook(eventId);
+      if (provider === "razorpay")
+        await this.processRazorpayWebhook(claimed[0].payload as any, eventId);
+      else {
+        if (!this.razorpayX)
+          throw new ServiceUnavailableException("RazorpayX is not configured");
+        await this.razorpayX.processWebhook(claimed[0].payload as any);
+      }
+      await this.finishWebhook(provider, eventId);
       return true;
     } catch (error) {
       const permanent = claimed[0].attempt_count >= maxAttempts;
@@ -638,7 +722,7 @@ export class PaymentsService {
     const now = new Date();
     const events = await this.prisma.paymentWebhookEvent.findMany({
       where: {
-        provider: "razorpay",
+        provider: { in: ["razorpay", this.razorpayXWebhookProvider()] },
         attemptCount: { lt: this.webhookMaxAttempts() },
         OR: [
           {
@@ -648,12 +732,12 @@ export class PaymentsService {
           { status: "PROCESSING", leaseExpiresAt: { lte: now } },
         ],
       },
-      select: { eventId: true },
+      select: { eventId: true, provider: true },
       orderBy: { receivedAt: "asc" },
       take: 20,
     });
     for (const event of events)
-      await this.processInboxEvent("razorpay", event.eventId, false);
+      await this.processInboxEvent(event.provider, event.eventId, false);
   }
 
   private webhookMaxAttempts() {
@@ -745,9 +829,9 @@ export class PaymentsService {
     });
   }
 
-  private async finishWebhook(eventId: string) {
+  private async finishWebhook(provider: string, eventId: string) {
     await this.prisma.paymentWebhookEvent.update({
-      where: { provider_eventId: { provider: "razorpay", eventId } },
+      where: { provider_eventId: { provider, eventId } },
       data: {
         status: "PROCESSED",
         processedAt: new Date(),
@@ -755,6 +839,10 @@ export class PaymentsService {
         error: null,
       },
     });
+  }
+
+  private razorpayXWebhookProvider(): string {
+    return `razorpayx:${this.config.get<string>("RAZORPAYX_MODE") ?? "TEST"}`;
   }
 
   private isCapturedLineage(status: PaymentStatus): boolean {
