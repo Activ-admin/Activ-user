@@ -1,0 +1,240 @@
+import { PaymentsService } from "./payments.service";
+import { PaymentStatus, RefundStatus } from "@prisma/client";
+
+const serviceWith = (prisma: any) =>
+  new PaymentsService(prisma, {
+    get: jest.fn((_key: string, fallback?: unknown) => fallback),
+  } as any);
+
+describe("PaymentsService booking references", () => {
+  it("reads the canonical booking_reference sequence without creating a new reference on read", async () => {
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([{ max_sequence: 1 }]),
+    };
+    const service = new PaymentsService(
+      { $transaction: jest.fn() } as never,
+      { get: jest.fn() } as never,
+    );
+
+    const reference = await (service as any).nextPublicCode(
+      tx,
+      new Date("2026-10-24T14:30:00.000Z"),
+    );
+
+    expect(reference).toBe("ACT-261024-0002");
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(String(tx.$queryRaw.mock.calls[0][0])).toContain(
+      "booking_reference",
+    );
+  });
+});
+
+describe("PaymentsService evidence invariants", () => {
+  const payment = {
+    amountPaise: 10_000n,
+    currency: "INR",
+    booking: {
+      totalPaise: 10_000n,
+      attemptId: "attempt",
+      financialSnapshot: { schemaVersion: 2, total: 10_000 },
+    },
+  };
+  const provider = { amount: 10_000, currency: "INR" };
+
+  it.each([
+    [{ ...provider, currency: "USD" }, "CURRENCY_MISMATCH"],
+    [{ ...provider, amount: 9_999 }, "PAYMENT_AMOUNT_MISMATCH"],
+  ])(
+    "rejects provider evidence that disagrees with local truth",
+    (evidence, reason) => {
+      expect(
+        (serviceWith({}) as any).paymentEvidenceMismatch(payment, evidence),
+      ).toBe(reason);
+    },
+  );
+
+  it("requires a v2 attempt and exact immutable snapshot total", () => {
+    const service = serviceWith({}) as any;
+    expect(
+      service.paymentEvidenceMismatch(
+        { ...payment, booking: { ...payment.booking, attemptId: null } },
+        provider,
+      ),
+    ).toBe("BOOKING_ATTEMPT_MISSING");
+    expect(
+      service.paymentEvidenceMismatch(
+        {
+          ...payment,
+          booking: {
+            ...payment.booking,
+            financialSnapshot: { schemaVersion: 2, total: 9_000 },
+          },
+        },
+        provider,
+      ),
+    ).toBe("FINANCIAL_SNAPSHOT_AMOUNT_MISMATCH");
+  });
+
+  it("rejects captured evidence without a provider capture timestamp", async () => {
+    await expect(
+      (serviceWith({}) as any).settleCapturedRazorpayPayment(
+        "user",
+        "payment",
+        { id: "gateway-payment", order_id: "order", status: "captured" },
+      ),
+    ).rejects.toThrow(/capture timestamp/i);
+  });
+
+  it("keeps the exception-review write and evidence event when confirmation throws", async () => {
+    const exceptionPayment = {
+      id: "payment",
+      status: PaymentStatus.EXCEPTION_REVIEW,
+    };
+    const tx: any = {
+      payment: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "payment",
+          bookingId: "booking",
+          providerOrderId: "order",
+          status: PaymentStatus.CREATED,
+          providerPaymentId: null,
+          amountPaise: 10_000n,
+          currency: "INR",
+          booking: {
+            userId: "user",
+            slotId: "slot",
+            attemptId: "attempt",
+            totalPaise: 10_000n,
+            financialSnapshot: { schemaVersion: 2, total: 10_000 },
+          },
+        }),
+        update: jest.fn().mockResolvedValue(exceptionPayment),
+      },
+      bookingAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: "attempt", quantity: 1 }),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      outboxEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: any) => callback(tx)),
+    };
+    await expect(
+      (serviceWith(prisma) as any).settleCapturedRazorpayPayment(
+        "user",
+        "payment",
+        {
+          id: "gateway-payment",
+          order_id: "order",
+          status: "captured",
+          amount: 9_999,
+          currency: "INR",
+          created_at: 1_796_428_800,
+        },
+      ),
+    ).rejects.toThrow(/manual review/i);
+    expect(tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: PaymentStatus.EXCEPTION_REVIEW,
+        }),
+      }),
+    );
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          payload: expect.objectContaining({
+            reason: "PAYMENT_AMOUNT_MISMATCH",
+          }),
+        }),
+      }),
+    );
+  });
+});
+
+describe("PaymentsService durable webhook claims", () => {
+  it("allows only one worker to process a concurrently claimed event", async () => {
+    const prisma: any = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([
+          { payload: { event: "ignored" }, attempt_count: 1 },
+        ])
+        .mockResolvedValueOnce([]),
+      paymentWebhookEvent: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const service = serviceWith(prisma) as any;
+    jest.spyOn(service, "processRazorpayWebhook").mockResolvedValue(undefined);
+    const results = await Promise.all([
+      service.processInboxEvent("razorpay", "evt", false),
+      service.processInboxEvent("razorpay", "evt", false),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+    expect(service.processRazorpayWebhook).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists a retryable failure instead of leaving PROCESSING stuck", async () => {
+    const prisma: any = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([
+          { payload: { event: "payment.captured" }, attempt_count: 1 },
+        ]),
+      paymentWebhookEvent: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const service = serviceWith(prisma) as any;
+    jest
+      .spyOn(service, "processRazorpayWebhook")
+      .mockRejectedValue(new Error("crash window"));
+    await expect(
+      service.processInboxEvent("razorpay", "evt", true),
+    ).rejects.toThrow("crash window");
+    expect(prisma.paymentWebhookEvent.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+          leaseExpiresAt: null,
+        }),
+      }),
+    );
+  });
+});
+
+describe("PaymentsService partial refunds", () => {
+  it.each([
+    [4_000n, PaymentStatus.PARTIALLY_REFUNDED],
+    [10_000n, PaymentStatus.REFUNDED],
+  ])(
+    "derives payment status from processed refund total",
+    async (refunded, expected) => {
+      const tx: any = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        payment: {
+          findUniqueOrThrow: jest
+            .fn()
+            .mockResolvedValue({ amountPaise: 10_000n }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        refund: {
+          update: jest.fn().mockResolvedValue({
+            bookingId: "booking",
+            updatedAt: new Date("2026-12-05T00:00:00Z"),
+          }),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { amountPaise: refunded } }),
+        },
+      };
+      const service = serviceWith({
+        $transaction: (callback: any) => callback(tx),
+      }) as any;
+      await service.markRefundProcessed("refund", "payment", "provider-ref");
+      expect(tx.payment.update).toHaveBeenCalledWith({
+        where: { id: "payment" },
+        data: { status: expected },
+      });
+    },
+  );
+});

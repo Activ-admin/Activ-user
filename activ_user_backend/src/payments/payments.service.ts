@@ -1,0 +1,1158 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import {
+  AttemptStatus,
+  BookingStatus,
+  PaymentStatus,
+  Prisma,
+  RefundStatus,
+} from "@prisma/client";
+import Razorpay from "razorpay";
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import { PrismaService } from "../database/prisma.service";
+import { timePerfStage, timeSyncPerfStage } from "../common/perf-timing";
+
+type Quote = {
+  subtotal: number;
+  discount: number;
+  fees: number;
+  total: number;
+  snapshot: Prisma.JsonObject;
+  policyVersion: string;
+};
+type RazorpayPaymentEntity = {
+  id?: string;
+  order_id?: string;
+  status?: string;
+  captured?: boolean;
+  amount?: number;
+  currency?: string;
+  created_at?: number;
+};
+
+@Injectable()
+export class PaymentsService {
+  private readonly razorpay?: Razorpay;
+  private readonly razorpayKeyId?: string;
+  private readonly razorpayKeySecret?: string;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {
+    const keyId = config.get<string>("RAZORPAY_KEY_ID");
+    const keySecret = config.get<string>("RAZORPAY_KEY_SECRET");
+    this.razorpayKeyId = keyId;
+    this.razorpayKeySecret = keySecret;
+    if (keyId && keySecret)
+      this.razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+  }
+
+  async createOrder(
+    userId: string,
+    attemptId: string,
+    idempotencyKey: string | undefined,
+  ) {
+    return timePerfStage("payment.total", async () => {
+      timeSyncPerfStage("payment.validation", () => {
+        if (!idempotencyKey)
+          throw new BadRequestException("Idempotency-Key is required");
+        if (!this.razorpay && process.env.DEMO_PAYMENT !== "true")
+          throw new ServiceUnavailableException(
+            "Payment gateway is not configured",
+          );
+      });
+
+      if (process.env.DEMO_PAYMENT === "true")
+        return this.confirmInDemoMode(userId, attemptId, idempotencyKey!);
+
+      const result = await timePerfStage("payment.transaction", () =>
+        this.prisma.$transaction(async (tx) => {
+          const attempt = await timePerfStage("payment.bookingDb", () =>
+            tx.bookingAttempt.findFirst({
+              where: {
+                id: attemptId,
+                userId,
+                status: {
+                  in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+                },
+                expiresAt: { gt: new Date() },
+              },
+              include: { slot: true, booking: { include: { payments: true } } },
+            }),
+          );
+          if (!attempt)
+            throw new ConflictException("Booking attempt is no longer valid");
+          const existingPayment = attempt.booking?.payments.find(
+            (payment) =>
+              payment.provider === "razorpay" && payment.providerOrderId,
+          );
+          const quote = timeSyncPerfStage("payment.validation", () =>
+            this.readQuote(attempt.quoteSnapshot),
+          );
+          if (existingPayment?.providerOrderId)
+            return {
+              booking: attempt.booking!,
+              payment: existingPayment,
+              quote,
+              existingOrder: true,
+            };
+          const booking = attempt.booking
+            ? await tx.booking.update({
+                where: { id: attempt.booking.id },
+                data: { status: BookingStatus.PENDING_PAYMENT },
+              })
+            : await tx.booking.create({
+                data: {
+                  publicCode: await this.nextPublicCode(
+                    tx,
+                    attempt.slot.startsAt,
+                  ),
+                  legacyPublicCode: await this.nextLegacyPublicCode(),
+                  userId,
+                  slotId: attempt.slotId,
+                  attemptId: attempt.id,
+                  status: BookingStatus.PENDING_PAYMENT,
+                  policyVersion: quote.policyVersion,
+                  subtotalPaise: quote.subtotal,
+                  discountPaise: quote.discount,
+                  totalPaise: quote.total,
+                  financialSnapshot: quote.snapshot,
+                  startsAt: attempt.slot.startsAt,
+                },
+              });
+          const payment =
+            attempt.booking?.payments.find(
+              (item) => item.provider === "razorpay",
+            ) ??
+            (await tx.payment.create({
+              data: {
+                bookingId: booking.id,
+                provider: "razorpay",
+                amountPaise: quote.total,
+              },
+            }));
+          if (payment.status === PaymentStatus.FAILED)
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: {
+                status: PaymentStatus.CREATED,
+                providerPaymentId: null,
+                providerEventId: null,
+              },
+            });
+          return { booking, payment, quote };
+        }),
+      );
+
+      try {
+        if (result.existingOrder)
+          return {
+            paymentId: result.payment.id,
+            bookingId: result.booking.id,
+            orderId: result.payment.providerOrderId,
+            amount: result.quote.total,
+            currency: "INR",
+          };
+        const order = await timePerfStage("payment.razorpay", () =>
+          this.razorpay!.orders.create({
+            amount: result.quote.total,
+            currency: "INR",
+            receipt: result.booking.publicCode,
+            payment_capture: true,
+            notes: {
+              bookingId: result.booking.id,
+              paymentId: result.payment.id,
+            },
+          }),
+        );
+        await timePerfStage("payment.dbUpdate", async () => {
+          await this.prisma.payment.update({
+            where: { id: result.payment.id },
+            data: { providerOrderId: order.id },
+          });
+          await this.prisma.bookingAttempt.update({
+            where: { id: attemptId },
+            data: { status: AttemptStatus.PAYMENT_PROCESSING },
+          });
+        });
+        return {
+          paymentId: result.payment.id,
+          bookingId: result.booking.id,
+          orderId: order.id,
+          amount: result.quote.total,
+          currency: "INR",
+        };
+      } catch {
+        await timePerfStage("payment.dbUpdate", () =>
+          this.prisma.booking.update({
+            where: { id: result.booking.id },
+            data: { status: BookingStatus.CANCELLED },
+          }),
+        );
+        throw new ServiceUnavailableException(
+          "Payment order could not be created",
+        );
+      }
+    });
+  }
+
+  async getStatus(userId: string, paymentId: string) {
+    let payment = await this.prisma.payment.findFirst({
+      where: { id: paymentId, booking: { userId } },
+      select: {
+        id: true,
+        provider: true,
+        status: true,
+        providerOrderId: true,
+        providerPaymentId: true,
+        amountPaise: true,
+        bookingId: true,
+        updatedAt: true,
+      },
+    });
+    if (!payment) throw new NotFoundException("Payment not found");
+    if (
+      payment.provider === "razorpay" &&
+      payment.status !== PaymentStatus.CAPTURED &&
+      payment.providerOrderId &&
+      this.razorpay
+    ) {
+      const synced = await this.syncCapturedRazorpayOrderPayment(
+        userId,
+        payment.id,
+        payment.providerOrderId,
+      );
+      if (synced) payment = synced;
+    }
+    return { ...payment, amountPaise: payment.amountPaise.toString() };
+  }
+
+  async confirmClientPayment(
+    userId: string,
+    paymentId: string,
+    razorpayPaymentId: string,
+    razorpayOrderId: string,
+    razorpaySignature: string,
+  ) {
+    if (!this.razorpay || !this.razorpayKeySecret) {
+      throw new ServiceUnavailableException(
+        "Payment gateway is not configured",
+      );
+    }
+
+    const expected = createHmac("sha256", this.razorpayKeySecret)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest("hex");
+    if (
+      expected.length !== razorpaySignature.length ||
+      !timingSafeEqual(Buffer.from(expected), Buffer.from(razorpaySignature))
+    ) {
+      throw new UnauthorizedException("Invalid payment signature");
+    }
+
+    const existingPayment = await this.prisma.payment.findFirst({
+      where: { id: paymentId, booking: { userId } },
+      include: { booking: true },
+    });
+    if (!existingPayment) throw new NotFoundException("Payment not found");
+    if (existingPayment.providerOrderId !== razorpayOrderId) {
+      throw new BadRequestException("Payment order does not match");
+    }
+
+    const gatewayPayment = (await this.razorpay.payments.fetch(
+      razorpayPaymentId,
+    )) as RazorpayPaymentEntity;
+    if (
+      gatewayPayment.order_id !== razorpayOrderId ||
+      gatewayPayment.id !== razorpayPaymentId
+    ) {
+      throw new BadRequestException("Payment gateway response does not match");
+    }
+    if (
+      gatewayPayment.status !== "captured" &&
+      gatewayPayment.captured !== true
+    ) {
+      throw new ConflictException("Payment is not captured yet");
+    }
+    if (
+      !Number.isInteger(gatewayPayment.created_at) ||
+      Number(gatewayPayment.created_at) <= 0
+    ) {
+      throw new ConflictException(
+        "Verified provider capture timestamp is missing",
+      );
+    }
+
+    const updated = await this.settleCapturedRazorpayPayment(
+      userId,
+      paymentId,
+      gatewayPayment,
+    );
+
+    return {
+      id: updated.id,
+      status: updated.status,
+      providerOrderId: updated.providerOrderId,
+      providerPaymentId: updated.providerPaymentId,
+      amountPaise: updated.amountPaise.toString(),
+      bookingId: updated.bookingId,
+      updatedAt: updated.updatedAt,
+    };
+  }
+
+  private async syncCapturedRazorpayOrderPayment(
+    userId: string,
+    paymentId: string,
+    razorpayOrderId: string,
+  ) {
+    try {
+      const response = (await this.razorpay?.orders.fetchPayments(
+        razorpayOrderId,
+      )) as { items?: RazorpayPaymentEntity[] } | undefined;
+      const captured = response?.items?.find(
+        (item) => item.status === "captured" || item.captured === true,
+      );
+      if (!captured?.id) return null;
+      return await this.settleCapturedRazorpayPayment(
+        userId,
+        paymentId,
+        captured,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  private async settleCapturedRazorpayPayment(
+    userId: string,
+    paymentId: string,
+    gatewayPayment: RazorpayPaymentEntity,
+    providerEventId?: string,
+  ) {
+    if (!gatewayPayment.id || !gatewayPayment.order_id) {
+      throw new BadRequestException("Payment gateway response is incomplete");
+    }
+    if (
+      gatewayPayment.status !== "captured" &&
+      gatewayPayment.captured !== true
+    ) {
+      throw new ConflictException("Payment is not captured yet");
+    }
+    const capturedEpoch = Number(gatewayPayment.created_at);
+    if (!Number.isInteger(capturedEpoch) || capturedEpoch <= 0) {
+      throw new ConflictException(
+        "Verified provider capture timestamp is missing",
+      );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findFirst({
+        where: { id: paymentId, booking: { userId } },
+        include: { booking: true },
+      });
+      if (!payment) throw new NotFoundException("Payment not found");
+      if (this.isCapturedLineage(payment.status)) return { payment };
+      if (payment.providerOrderId !== gatewayPayment.order_id) {
+        throw new BadRequestException("Payment order does not match");
+      }
+
+      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${payment.booking.slotId}::uuid FOR UPDATE`;
+      const attempt = payment.booking.attemptId
+        ? await tx.bookingAttempt.findUnique({
+            where: { id: payment.booking.attemptId },
+          })
+        : null;
+      const mismatch = this.paymentEvidenceMismatch(payment, gatewayPayment);
+      if (mismatch) {
+        const exceptionPayment = await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            providerPaymentId: gatewayPayment.id,
+            ...(providerEventId ? { providerEventId } : {}),
+            status: PaymentStatus.EXCEPTION_REVIEW,
+          },
+        });
+        if (
+          payment.status !== PaymentStatus.EXCEPTION_REVIEW ||
+          payment.providerPaymentId !== gatewayPayment.id
+        ) {
+          await tx.outboxEvent.create({
+            data: {
+              type: "PAYMENT_EXCEPTION_REVIEW",
+              aggregateId: payment.bookingId,
+              payload: {
+                bookingId: payment.bookingId,
+                paymentId: payment.id,
+                reason: mismatch,
+                providerPaymentId: gatewayPayment.id,
+                providerOrderId: gatewayPayment.order_id,
+                providerAmountPaise: gatewayPayment.amount ?? null,
+                providerCurrency: gatewayPayment.currency ?? null,
+              },
+            },
+          });
+        }
+        return { payment: exceptionPayment, mismatch };
+      }
+
+      const slotState = await tx.slot.findUnique({
+        where: { id: payment.booking.slotId },
+        select: { capacity: true, bookedQuantity: true },
+      });
+      const quantity = attempt?.quantity ?? 1;
+      const shouldReserveSlot =
+        payment.booking.status !== BookingStatus.CONFIRMED &&
+        payment.booking.status !== BookingStatus.COMPLETED;
+      if (
+        shouldReserveSlot &&
+        (!slotState || slotState.bookedQuantity + quantity > slotState.capacity)
+      ) {
+        throw new ConflictException(
+          "Slot capacity changed during payment confirmation",
+        );
+      }
+
+      const capturedAt = new Date(capturedEpoch * 1000);
+      const confirmedPayment = await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          providerPaymentId: gatewayPayment.id,
+          ...(providerEventId ? { providerEventId } : {}),
+          status: PaymentStatus.CAPTURED,
+          capturedAt,
+        },
+      });
+      await tx.booking.update({
+        where: { id: payment.bookingId },
+        data: { status: BookingStatus.CONFIRMED },
+      });
+      if (attempt) {
+        await tx.bookingAttempt.update({
+          where: { id: attempt.id },
+          data: { status: AttemptStatus.CONSUMED },
+        });
+      }
+      if (shouldReserveSlot) {
+        await tx.slot.update({
+          where: { id: payment.booking.slotId },
+          data: { bookedQuantity: { increment: quantity } },
+        });
+      }
+      if (attempt?.couponId) {
+        await tx.couponRedemption.create({
+          data: {
+            couponId: attempt.couponId,
+            userId,
+            bookingId: payment.bookingId,
+          },
+        });
+      }
+      await tx.outboxEvent.create({
+        data: {
+          type: "BOOKING_CONFIRMED",
+          aggregateId: payment.bookingId,
+          payload: { bookingId: payment.bookingId, userId },
+        },
+      });
+      await tx.$executeRaw`
+        INSERT INTO financial_events
+          (id, source_event_key, event_type, payment_id, booking_id, occurred_at)
+        VALUES
+          (${randomUUID()}::uuid, ${`payment-captured:${payment.id}`}, 'PAYMENT_CAPTURED',
+           ${payment.id}::uuid, ${payment.bookingId}::uuid, ${capturedAt})
+        ON CONFLICT (source_event_key) DO NOTHING
+      `;
+      return { payment: confirmedPayment };
+    });
+    if (result.mismatch)
+      throw new ConflictException(
+        "Provider payment evidence requires manual review",
+      );
+    return result.payment;
+  }
+
+  private paymentEvidenceMismatch(
+    payment: any,
+    provider: RazorpayPaymentEntity,
+  ): string | null {
+    const currency = payment.currency ?? "INR";
+    if (provider.currency !== currency) return "CURRENCY_MISMATCH";
+    if (provider.amount !== Number(payment.amountPaise))
+      return "PAYMENT_AMOUNT_MISMATCH";
+    if (payment.booking.totalPaise !== payment.amountPaise)
+      return "BOOKING_AMOUNT_MISMATCH";
+    const snapshot = payment.booking.financialSnapshot as {
+      schemaVersion?: number;
+      total?: number;
+    } | null;
+    if (snapshot?.schemaVersion === 2) {
+      if (!payment.booking.attemptId) return "BOOKING_ATTEMPT_MISSING";
+      if (
+        !Number.isSafeInteger(snapshot.total) ||
+        snapshot.total !== Number(payment.amountPaise)
+      )
+        return "FINANCIAL_SNAPSHOT_AMOUNT_MISMATCH";
+    }
+    // Historical bookings have no version-2 snapshot; booking.totalPaise remains authoritative.
+    return null;
+  }
+
+  async handleWebhook(
+    signature: string | undefined,
+    eventId: string | undefined,
+    rawBody: Buffer,
+  ) {
+    const secret = this.config.get<string>("RAZORPAY_WEBHOOK_SECRET");
+    if (!signature || !secret)
+      throw new UnauthorizedException("Invalid webhook");
+    const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+    if (
+      expected.length !== signature.length ||
+      !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+    )
+      throw new UnauthorizedException("Invalid webhook");
+    if (!eventId) throw new BadRequestException("Missing webhook event id");
+    let event: {
+      event?: string;
+      payload?: {
+        payment?: {
+          entity?: {
+            id?: string;
+            order_id?: string;
+            amount?: number;
+            currency?: string;
+          };
+        };
+      };
+    };
+    try {
+      event = JSON.parse(rawBody.toString()) as typeof event;
+    } catch {
+      throw new BadRequestException("Invalid webhook payload");
+    }
+    const entity = event.payload?.payment?.entity;
+    if (!entity?.order_id) return { received: true };
+    if (event.event !== "payment.captured" && event.event !== "payment.failed")
+      return { received: true };
+
+    const payloadHash = createHash("sha256").update(rawBody).digest("hex");
+    try {
+      await this.prisma.paymentWebhookEvent.create({
+        data: {
+          provider: "razorpay",
+          eventId,
+          payloadHash,
+          payload: event as Prisma.InputJsonValue,
+          status: "RECEIVED",
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const prior = await this.prisma.paymentWebhookEvent.findUnique({
+          where: { provider_eventId: { provider: "razorpay", eventId } },
+        });
+        if (!prior || prior.payloadHash !== payloadHash)
+          throw new ConflictException(
+            "Webhook event identity was reused with different payload",
+          );
+        if (
+          prior.status === "PROCESSED" ||
+          prior.status === "RECONCILIATION_REQUIRED"
+        )
+          return { received: true, status: prior.status };
+      } else {
+        throw error;
+      }
+    }
+    const processed = await this.processInboxEvent("razorpay", eventId, true);
+    return { received: true, processing: !processed };
+  }
+
+  private async processInboxEvent(
+    provider: string,
+    eventId: string,
+    rethrow: boolean,
+  ) {
+    const maxAttempts = this.webhookMaxAttempts();
+    const leaseSeconds = this.webhookLeaseSeconds();
+    const claimed = await this.prisma.$queryRaw<
+      Array<{ payload: Prisma.JsonValue; attempt_count: number }>
+    >`
+      UPDATE payment_webhook_events
+      SET status = 'PROCESSING', processing_started_at = NOW(),
+          lease_expires_at = NOW() + (${leaseSeconds} * INTERVAL '1 second'),
+          attempt_count = attempt_count + 1, error = NULL
+      WHERE provider = ${provider} AND event_id = ${eventId}
+        AND attempt_count < ${maxAttempts}
+        AND (
+          (status IN ('RECEIVED', 'FAILED') AND next_attempt_at <= NOW()) OR
+          (status = 'PROCESSING' AND lease_expires_at <= NOW())
+        )
+      RETURNING payload, attempt_count
+    `;
+    if (!claimed[0]) return false;
+    try {
+      await this.processRazorpayWebhook(claimed[0].payload as any, eventId);
+      await this.finishWebhook(eventId);
+      return true;
+    } catch (error) {
+      const permanent = claimed[0].attempt_count >= maxAttempts;
+      const delaySeconds = Math.min(
+        3600,
+        30 * 2 ** Math.max(0, claimed[0].attempt_count - 1),
+      );
+      await this.prisma.paymentWebhookEvent.update({
+        where: { provider_eventId: { provider, eventId } },
+        data: {
+          status: permanent ? "RECONCILIATION_REQUIRED" : "FAILED",
+          leaseExpiresAt: null,
+          nextAttemptAt: new Date(Date.now() + delaySeconds * 1000),
+          error:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : "Webhook processing failed",
+        },
+      });
+      if (rethrow) throw error;
+      return false;
+    }
+  }
+
+  async recoverWebhookEvents(): Promise<void> {
+    const now = new Date();
+    const events = await this.prisma.paymentWebhookEvent.findMany({
+      where: {
+        provider: "razorpay",
+        attemptCount: { lt: this.webhookMaxAttempts() },
+        OR: [
+          {
+            status: { in: ["RECEIVED", "FAILED"] },
+            nextAttemptAt: { lte: now },
+          },
+          { status: "PROCESSING", leaseExpiresAt: { lte: now } },
+        ],
+      },
+      select: { eventId: true },
+      orderBy: { receivedAt: "asc" },
+      take: 20,
+    });
+    for (const event of events)
+      await this.processInboxEvent("razorpay", event.eventId, false);
+  }
+
+  private webhookMaxAttempts() {
+    const value = Number(
+      this.config.get<string>("PAYMENT_WEBHOOK_MAX_ATTEMPTS", "10"),
+    );
+    return Number.isInteger(value) && value > 0 ? value : 10;
+  }
+
+  private webhookLeaseSeconds() {
+    const value = Number(
+      this.config.get<string>("PAYMENT_WEBHOOK_LEASE_SECONDS", "60"),
+    );
+    return Number.isFinite(value) && value >= 10 ? value : 60;
+  }
+
+  private async processRazorpayWebhook(
+    event: {
+      event?: string;
+      payload?: {
+        payment?: {
+          entity?: {
+            id?: string;
+            order_id?: string;
+            amount?: number;
+            currency?: string;
+            created_at?: number;
+          };
+        };
+      };
+    },
+    eventId: string,
+  ) {
+    const entity = event.payload?.payment?.entity;
+    if (!entity?.order_id) return;
+    if (event.event === "payment.captured") {
+      const payment = await this.prisma.payment.findFirst({
+        where: { provider: "razorpay", providerOrderId: entity.order_id },
+        include: { booking: true },
+      });
+      if (!payment || this.isCapturedLineage(payment.status)) {
+        return;
+      }
+      await this.settleCapturedRazorpayPayment(
+        payment.booking.userId,
+        payment.id,
+        {
+          id: entity.id,
+          order_id: entity.order_id,
+          amount: entity.amount,
+          currency: entity.currency,
+          created_at: entity.created_at,
+          status: "captured",
+          captured: true,
+        },
+        eventId,
+      );
+      return;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findFirst({
+        where: { provider: "razorpay", providerOrderId: entity.order_id },
+        include: { booking: true },
+      });
+      if (!payment || this.isCapturedLineage(payment.status)) return;
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          providerPaymentId: entity.id,
+          providerEventId: eventId,
+          status: PaymentStatus.FAILED,
+        },
+      });
+      await tx.booking.update({
+        where: { id: payment.bookingId },
+        data: { status: BookingStatus.CANCELLED },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          type: "PAYMENT_FAILED",
+          aggregateId: payment.bookingId,
+          payload: {
+            bookingId: payment.bookingId,
+            userId: payment.booking.userId,
+          },
+        },
+      });
+    });
+  }
+
+  private async finishWebhook(eventId: string) {
+    await this.prisma.paymentWebhookEvent.update({
+      where: { provider_eventId: { provider: "razorpay", eventId } },
+      data: {
+        status: "PROCESSED",
+        processedAt: new Date(),
+        leaseExpiresAt: null,
+        error: null,
+      },
+    });
+  }
+
+  private isCapturedLineage(status: PaymentStatus): boolean {
+    return (
+      status === PaymentStatus.CAPTURED ||
+      status === PaymentStatus.REFUND_PENDING ||
+      status === PaymentStatus.PARTIALLY_REFUNDED ||
+      status === PaymentStatus.REFUNDED
+    );
+  }
+
+  async syncPendingRazorpayPayments(): Promise<void> {
+    if (!this.razorpay) return;
+    const payments = await this.prisma.payment.findMany({
+      where: {
+        provider: "razorpay",
+        status: {
+          in: [
+            PaymentStatus.CREATED,
+            PaymentStatus.AUTHORIZED,
+            PaymentStatus.EXCEPTION_REVIEW,
+          ],
+        },
+        providerOrderId: { not: null },
+      },
+      include: { booking: { select: { userId: true } } },
+      orderBy: { updatedAt: "asc" },
+      take: 20,
+    });
+    for (const payment of payments) {
+      if (!payment.providerOrderId) continue;
+      try {
+        await this.syncCapturedRazorpayOrderPayment(
+          payment.booking.userId,
+          payment.id,
+          payment.providerOrderId,
+        );
+      } catch {
+        // Keep the payment pending; the next run or webhook can reconcile it.
+      }
+    }
+  }
+
+  private async confirmInDemoMode(
+    userId: string,
+    attemptId: string,
+    idempotencyKey: string,
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.bookingAttempt.findFirst({
+        where: {
+          id: attemptId,
+          userId,
+          status: AttemptStatus.HELD,
+          expiresAt: { gt: new Date() },
+        },
+        include: { slot: true, booking: { include: { payments: true } } },
+      });
+      if (!attempt)
+        throw new ConflictException("Booking attempt is no longer valid");
+
+      const captured = attempt.booking?.payments.find(
+        (payment) =>
+          payment.provider === "demo" &&
+          payment.status === PaymentStatus.CAPTURED,
+      );
+      if (captured)
+        return {
+          booking: attempt.booking!,
+          payment: captured,
+          quote: this.readQuote(attempt.quoteSnapshot),
+        };
+
+      const quote = this.readQuote(attempt.quoteSnapshot);
+      const booking = attempt.booking
+        ? await tx.booking.update({
+            where: { id: attempt.booking.id },
+            data: { status: BookingStatus.PENDING_PAYMENT },
+          })
+        : await tx.booking.create({
+            data: {
+              publicCode: await this.nextPublicCode(tx, attempt.slot.startsAt),
+              legacyPublicCode: await this.nextLegacyPublicCode(),
+              userId,
+              slotId: attempt.slotId,
+              attemptId: attempt.id,
+              status: BookingStatus.PENDING_PAYMENT,
+              policyVersion: quote.policyVersion,
+              subtotalPaise: quote.subtotal,
+              discountPaise: quote.discount,
+              totalPaise: quote.total,
+              financialSnapshot: quote.snapshot,
+              startsAt: attempt.slot.startsAt,
+            },
+          });
+
+      const orderId = `demo_${idempotencyKey || randomUUID().slice(0, 12)}`;
+      const existing = attempt.booking?.payments.find(
+        (payment) => payment.provider === "demo",
+      );
+      const payment = existing
+        ? await tx.payment.update({
+            where: { id: existing.id },
+            data: {
+              status: PaymentStatus.CAPTURED,
+              providerOrderId: orderId,
+              capturedAt: new Date(),
+              gatewaySettledAt: new Date(),
+            },
+          })
+        : await tx.payment.create({
+            data: {
+              bookingId: booking.id,
+              provider: "demo",
+              amountPaise: quote.total,
+              status: PaymentStatus.CAPTURED,
+              providerOrderId: orderId,
+              capturedAt: new Date(),
+              gatewaySettledAt: new Date(),
+            },
+          });
+
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: { status: BookingStatus.CONFIRMED },
+      });
+      await tx.bookingAttempt.update({
+        where: { id: attempt.id },
+        data: { status: AttemptStatus.CONSUMED },
+      });
+      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${attempt.slotId}::uuid FOR UPDATE`;
+      const slotState = await tx.slot.findUnique({
+        where: { id: attempt.slotId },
+        select: { capacity: true, bookedQuantity: true },
+      });
+      if (
+        !slotState ||
+        slotState.bookedQuantity + attempt.quantity > slotState.capacity
+      )
+        throw new ConflictException(
+          "Slot capacity changed during payment confirmation",
+        );
+      await tx.slot.update({
+        where: { id: attempt.slotId },
+        data: { bookedQuantity: { increment: attempt.quantity } },
+      });
+      if (attempt.couponId)
+        await tx.couponRedemption.create({
+          data: {
+            couponId: attempt.couponId,
+            userId,
+            bookingId: booking.id,
+          },
+        });
+      await tx.outboxEvent.create({
+        data: {
+          type: "BOOKING_CONFIRMED",
+          aggregateId: booking.id,
+          payload: { bookingId: booking.id, userId },
+        },
+      });
+      await tx.$executeRaw`
+        INSERT INTO financial_events
+          (id, source_event_key, event_type, payment_id, booking_id, occurred_at)
+        VALUES
+          (${randomUUID()}::uuid, ${`payment-captured:${payment.id}`}, 'PAYMENT_CAPTURED',
+           ${payment.id}::uuid, ${booking.id}::uuid, ${payment.capturedAt ?? new Date()})
+        ON CONFLICT (source_event_key) DO NOTHING
+      `;
+      return { booking, payment, quote };
+    });
+
+    return {
+      paymentId: result.payment.id,
+      bookingId: result.booking.id,
+      orderId: result.payment.providerOrderId,
+      amount: result.quote.total,
+      currency: "INR",
+      demo: true,
+    };
+  }
+
+  /**
+   * Human-readable booking reference: ACT-YYMMDD-NNNN.
+   * The transaction lock keeps concurrent checkouts on the same local day
+   * from receiving the same sequence number without requiring a migration.
+   */
+  private async nextPublicCode(
+    tx: Prisma.TransactionClient,
+    startsAt: Date,
+  ): Promise<string> {
+    const local = new Date(startsAt.getTime() + 330 * 60_000);
+    const dateKey = `${String(local.getUTCFullYear()).slice(-2)}${String(local.getUTCMonth() + 1).padStart(2, "0")}${String(local.getUTCDate()).padStart(2, "0")}`;
+    await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${`booking-reference:${dateKey}`}))`;
+    const rows = await tx.$queryRaw<Array<{ max_sequence: number | null }>>`
+      select max((substring(booking_reference from 12))::int) as max_sequence
+      from bookings
+      where booking_reference like ${`ACT-${dateKey}-%`}
+    `;
+    const sequence = Number(rows[0]?.max_sequence ?? 0) + 1;
+    return `ACT-${dateKey}-${String(sequence).padStart(4, "0")}`;
+  }
+
+  private async nextLegacyPublicCode() {
+    return `ACT-${randomUUID().slice(0, 8).toUpperCase()}`;
+  }
+
+  async processPendingRefunds(): Promise<void> {
+    for (let index = 0; index < 20; index += 1) {
+      const refund = await this.prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM refunds
+            WHERE status = 'PENDING'::"RefundStatus"
+               OR (status = 'PROCESSING'::"RefundStatus" AND updated_at < NOW() - INTERVAL '5 minutes')
+            ORDER BY created_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+          `;
+        if (!rows[0]) return null;
+        return tx.refund.update({
+          where: { id: rows[0].id },
+          data: { status: RefundStatus.PROCESSING },
+          include: { payment: true },
+        });
+      });
+      if (!refund) break;
+      if (
+        this.razorpayKeyId &&
+        this.razorpayKeySecret &&
+        refund.payment.provider === "razorpay" &&
+        refund.payment.providerPaymentId
+      ) {
+        try {
+          const result = await this.createRazorpayRefund(
+            refund.payment.providerPaymentId,
+            refund.id,
+            refund.bookingId,
+            refund.amountPaise,
+          );
+          await this.markRefundProcessed(
+            refund.id,
+            refund.paymentId,
+            result.id,
+          );
+        } catch (error) {
+          const definitive =
+            typeof error === "object" &&
+            error !== null &&
+            "status" in error &&
+            Number(error.status) >= 400 &&
+            Number(error.status) < 500;
+          await this.prisma.refund.update({
+            where: { id: refund.id },
+            data: {
+              status: definitive
+                ? RefundStatus.FAILED
+                : RefundStatus.PROCESSING,
+              providerRef:
+                error instanceof Error
+                  ? error.message.slice(0, 255)
+                  : "Refund failed",
+            },
+          });
+        }
+      } else if (refund.payment.provider === "demo") {
+        await this.markRefundProcessed(refund.id, refund.paymentId, "demo");
+      } else {
+        await this.prisma.refund.update({
+          where: { id: refund.id },
+          data: {
+            status: RefundStatus.EXCEPTION_REVIEW,
+            providerRef: "Missing Razorpay payment evidence",
+          },
+        });
+      }
+    }
+  }
+
+  private async markRefundProcessed(
+    refundId: string,
+    paymentId: string,
+    providerRef: string,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId}::uuid FOR UPDATE`;
+      const payment = await tx.payment.findUniqueOrThrow({
+        where: { id: paymentId },
+        select: { amountPaise: true },
+      });
+      const refund = await tx.refund.update({
+        where: { id: refundId },
+        data: { status: RefundStatus.PROCESSED, providerRef },
+        select: { bookingId: true, updatedAt: true },
+      });
+      const processed = await tx.refund.aggregate({
+        where: { paymentId, status: RefundStatus.PROCESSED },
+        _sum: { amountPaise: true },
+      });
+      const refunded = processed._sum.amountPaise ?? 0n;
+      if (refunded > payment.amountPaise)
+        throw new ConflictException(
+          "Processed refunds exceed the captured payment",
+        );
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status:
+            refunded === payment.amountPaise
+              ? PaymentStatus.REFUNDED
+              : PaymentStatus.PARTIALLY_REFUNDED,
+        },
+      });
+      await tx.$executeRaw`
+        INSERT INTO financial_events
+          (id, source_event_key, event_type, payment_id, refund_id, booking_id, occurred_at)
+        VALUES
+          (${randomUUID()}::uuid, ${`refund-processed:${refundId}`}, 'REFUND_PROCESSED',
+           ${paymentId}::uuid, ${refundId}::uuid, ${refund.bookingId}::uuid, ${refund.updatedAt})
+        ON CONFLICT (source_event_key) DO NOTHING
+      `;
+    });
+  }
+
+  private async createRazorpayRefund(
+    providerPaymentId: string,
+    refundId: string,
+    bookingId: string,
+    amountPaise: bigint,
+  ): Promise<{ id: string }> {
+    const credentials = Buffer.from(
+      `${this.razorpayKeyId}:${this.razorpayKeySecret}`,
+    ).toString("base64");
+    const response = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(providerPaymentId)}/refund`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${credentials}`,
+          "Content-Type": "application/json",
+          "X-Razorpay-Idempotency-Key": refundId,
+        },
+        body: JSON.stringify({
+          amount: Number(amountPaise),
+          notes: { bookingId, refundId },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    const body = (await response.json()) as { id?: string; error?: unknown };
+    if (!response.ok || !body.id)
+      throw Object.assign(new Error("Razorpay refund was rejected"), {
+        status: response.status,
+      });
+    return { id: body.id };
+  }
+
+  private readQuote(value: unknown): Quote {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("total" in value) ||
+      typeof value.total !== "number" ||
+      !Number.isSafeInteger(value.total) ||
+      value.total <= 0 ||
+      !("schemaVersion" in value) ||
+      value.schemaVersion !== 2 ||
+      !("financial" in value) ||
+      !value.financial ||
+      typeof value.financial !== "object"
+    )
+      throw new BadRequestException("Invalid booking quote");
+    const quote = value as unknown as {
+      subtotal: number;
+      discount: number;
+      fees: number;
+      total: number;
+      financial: {
+        partnerCommission?: { policyId?: string; version?: number };
+        customerPlatformFee?: { policyId?: string; version?: number };
+      };
+    };
+    const partner = quote.financial.partnerCommission;
+    const customer = quote.financial.customerPlatformFee;
+    if (
+      !Number.isSafeInteger(quote.subtotal) ||
+      !Number.isSafeInteger(quote.discount) ||
+      !Number.isSafeInteger(quote.fees) ||
+      !partner?.policyId ||
+      !customer?.policyId
+    )
+      throw new BadRequestException("Invalid booking quote");
+    return {
+      subtotal: quote.subtotal,
+      discount: quote.discount,
+      fees: quote.fees,
+      total: quote.total,
+      snapshot: value as Prisma.JsonObject,
+      policyVersion: `${partner.policyId}:${partner.version ?? 1}|${customer.policyId}:${customer.version ?? 1}`,
+    };
+  }
+}

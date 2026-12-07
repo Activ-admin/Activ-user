@@ -1,0 +1,30 @@
+
+# macOS
+.DS_Store
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build artifacts
+.dart_tool/
+build/
+dist/
+.next/
+coverage/
+
+# Private keys
+*.pem
+*.p12
+*.p8
+*.key
+*.jks
+*.keystore
+key.properties
+
+# Logs
+*.log

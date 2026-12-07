@@ -1,0 +1,976 @@
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { PrismaService } from "../database/prisma.service";
+import { PaymentsService } from "../payments/payments.service";
+import {
+  accountingDateForCapture,
+  closeDeadlineUtc,
+  settlementEligibilityAt,
+} from "./financial-time";
+
+type Job = {
+  job_key: string;
+  interval_seconds: number;
+  claim_token: string;
+};
+type Event = {
+  id: string;
+  source_event_key: string;
+  event_type: "PAYMENT_CAPTURED" | "REFUND_PROCESSED";
+  payment_id: string | null;
+  refund_id: string | null;
+  booking_id: string | null;
+  occurred_at: Date;
+  claim_token: string;
+};
+
+type PaymentEvidence = {
+  payment_id: string;
+  booking_id: string;
+  amount_paise: bigint;
+  currency: string | null;
+  captured_at: Date;
+  financial_snapshot: unknown;
+  venue_id: string;
+  partner_id: string;
+};
+
+type Posting = { account: string; amount: bigint };
+
+@Injectable()
+export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(FinancialWorkerService.name);
+  private readonly workerId = `${hostname()}:${process.pid}:${randomUUID()}`;
+  private readonly concurrency: number;
+  private timer?: NodeJS.Timeout;
+  private heartbeatTimer?: NodeJS.Timeout;
+  private active = 0;
+  private stopping = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly payments: PaymentsService,
+    private readonly config: ConfigService,
+  ) {
+    this.concurrency = this.integerConfig(
+      "FINANCIAL_WORKER_CONCURRENCY",
+      5,
+      1,
+      20,
+    );
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.heartbeat(true);
+    this.timer = setInterval(() => void this.tick(), 5_000);
+    this.heartbeatTimer = setInterval(() => void this.heartbeat(false), 15_000);
+    this.timer.unref();
+    this.heartbeatTimer.unref();
+    await this.tick();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    const deadline = Date.now() + 30_000;
+    while (this.active > 0 && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  private async tick(): Promise<void> {
+    if (this.stopping) return;
+    while (this.active < this.concurrency) {
+      const job = await this.claimJob().catch((error) => {
+        this.logger.error("Unable to claim a financial job", error);
+        return null;
+      });
+      if (!job) break;
+      this.active += 1;
+      void this.run(job).finally(() => {
+        this.active -= 1;
+      });
+    }
+  }
+
+  private async claimJob(): Promise<Job | null> {
+    const claimToken = randomUUID();
+    const rows = await this.prisma.$queryRaw<Job[]>`
+      WITH candidate AS (
+        SELECT job_key FROM financial_worker_jobs
+        WHERE next_run_at <= now()
+          AND (status IN ('READY', 'FAILED') OR lease_expires_at < now())
+        ORDER BY next_run_at, job_key
+        FOR UPDATE SKIP LOCKED LIMIT 1
+      )
+      UPDATE financial_worker_jobs j
+      SET status = 'PROCESSING', lease_expires_at = now() + interval '5 minutes',
+          claim_token = ${claimToken}::uuid, claimed_by = ${this.workerId},
+          last_started_at = now(), attempt_count = attempt_count + 1
+      FROM candidate c WHERE j.job_key = c.job_key
+      RETURNING j.job_key, j.interval_seconds, j.claim_token
+    `;
+    return rows[0] ?? null;
+  }
+
+  private async run(job: Job): Promise<void> {
+    const renewal = setInterval(() => void this.renewJobLease(job), 60_000);
+    renewal.unref();
+    try {
+      await this.handle(job.job_key);
+      const finalized = await this.prisma.$executeRaw`
+        UPDATE financial_worker_jobs SET status = 'READY', attempt_count = 0,
+          lease_expires_at = NULL, claim_token = NULL, claimed_by = NULL,
+          last_error = NULL, last_succeeded_at = now(),
+          next_run_at = now() + (${job.interval_seconds} * interval '1 second')
+        WHERE job_key = ${job.job_key} AND claim_token = ${job.claim_token}::uuid
+          AND status = 'PROCESSING' AND lease_expires_at > now()
+      `;
+      if (finalized === 0)
+        this.logger.warn(`Lost ownership before finalizing ${job.job_key}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Financial job ${job.job_key} failed: ${message}`);
+      await this.prisma.$executeRaw`
+        UPDATE financial_worker_jobs SET status = 'FAILED', lease_expires_at = NULL,
+          claim_token = NULL, claimed_by = NULL,
+          last_error = ${message.slice(0, 2000)},
+          next_run_at = now() + (LEAST(900, GREATEST(10, power(2, LEAST(attempt_count, 9))::int)) * interval '1 second')
+        WHERE job_key = ${job.job_key} AND claim_token = ${job.claim_token}::uuid
+          AND status = 'PROCESSING' AND lease_expires_at > now()
+      `;
+    } finally {
+      clearInterval(renewal);
+    }
+  }
+
+  private async renewJobLease(job: Job): Promise<void> {
+    try {
+      const renewed = await this.prisma.$executeRaw`
+        UPDATE financial_worker_jobs
+        SET lease_expires_at = now() + interval '5 minutes'
+        WHERE job_key = ${job.job_key} AND claim_token = ${job.claim_token}::uuid
+          AND claimed_by = ${this.workerId} AND status = 'PROCESSING'
+          AND lease_expires_at > now()`;
+      if (renewed === 0)
+        this.logger.warn(`Unable to renew ownership of ${job.job_key}`);
+    } catch (error) {
+      this.logger.error(`Lease renewal failed for ${job.job_key}`, error);
+    }
+  }
+
+  private async handle(job: string): Promise<void> {
+    switch (job) {
+      case "financial-ledger-posting":
+        return this.postLedgerEvents();
+      case "payment-reconciliation":
+        return this.payments.syncPendingRazorpayPayments();
+      case "webhook-recovery":
+        return this.payments.recoverWebhookEvents();
+      case "refund-processing":
+        return this.payments.processPendingRefunds();
+      case "refund-reconciliation":
+        return this.monitorRefunds();
+      case "venue-daily-close":
+        return this.closeVenues();
+      case "settlement-eligibility":
+        return this.monitorEligibility();
+      case "settlement-batch-generation":
+        return this.generateSettlementBatches();
+      case "payout-execution":
+        return this.executePayouts();
+      case "payout-reconciliation":
+        return this.reconcilePayouts();
+      case "financial-exception-monitoring":
+        return this.monitorExceptions();
+      default:
+        throw new Error(`Unknown financial job ${job}`);
+    }
+  }
+
+  private async postLedgerEvents(): Promise<void> {
+    for (let count = 0; count < 50; count += 1) {
+      const claimToken = randomUUID();
+      const event = await this.prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Event[]>`
+          WITH candidate AS (
+            SELECT id FROM financial_events
+            WHERE next_attempt_at <= now()
+              AND attempt_count < 10
+              AND (status IN ('PENDING', 'FAILED') OR lease_expires_at < now())
+            ORDER BY occurred_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+          )
+          UPDATE financial_events e SET status = 'PROCESSING',
+            lease_expires_at = now() + interval '2 minutes',
+            claim_token = ${claimToken}::uuid, attempt_count = attempt_count + 1
+          FROM candidate c WHERE e.id = c.id RETURNING e.*
+        `;
+        return rows[0] ?? null;
+      });
+      if (!event) return;
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const owned = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM financial_events WHERE id = ${event.id}::uuid
+              AND claim_token = ${event.claim_token}::uuid AND status = 'PROCESSING'
+              AND lease_expires_at > now() FOR UPDATE`;
+          if (!owned[0]) return;
+          const exists = await tx.$queryRaw<Array<{ exists: boolean }>>`
+            SELECT EXISTS(SELECT 1 FROM financial_journal_entries
+              WHERE source_event_key = ${event.source_event_key}) AS exists
+          `;
+          if (!exists[0]?.exists) await this.writeJournal(tx, event);
+          await tx.$executeRaw`UPDATE financial_events SET status = 'PROCESSED',
+            processed_at = now(), lease_expires_at = NULL, claim_token = NULL,
+            last_error = NULL WHERE id = ${event.id}::uuid
+              AND claim_token = ${event.claim_token}::uuid`;
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await this.prisma
+          .$executeRaw`UPDATE financial_events SET status = 'FAILED',
+          lease_expires_at = NULL, claim_token = NULL, last_error = ${message.slice(0, 2000)},
+          next_attempt_at = now() + (LEAST(900, power(2, LEAST(attempt_count, 9))::int) * interval '1 second')
+          WHERE id = ${event.id}::uuid AND claim_token = ${event.claim_token}::uuid
+            AND status = 'PROCESSING' AND lease_expires_at > now()`;
+      }
+    }
+  }
+
+  private async writeJournal(
+    tx: Prisma.TransactionClient,
+    event: Event,
+  ): Promise<void> {
+    if (event.event_type === "PAYMENT_CAPTURED")
+      return this.writeCaptureJournal(tx, event);
+    if (event.event_type === "REFUND_PROCESSED")
+      return this.writeRefundJournal(tx, event);
+    throw new Error(`Unsupported financial event ${event.event_type}`);
+  }
+
+  private async writeCaptureJournal(
+    tx: Prisma.TransactionClient,
+    event: Event,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<PaymentEvidence[]>`
+      SELECT p.id payment_id, p.booking_id, p.amount_paise, p.currency, p.captured_at,
+        b.financial_snapshot, v.id venue_id, v.partner_id
+      FROM payments p JOIN bookings b ON b.id = p.booking_id
+      JOIN slots s ON s.id = b.slot_id JOIN facilities f ON f.id = s.facility_id
+      JOIN venues v ON v.id = f.venue_id
+      WHERE p.id = ${event.payment_id}::uuid AND p.captured_at IS NOT NULL
+        AND p.status IN ('CAPTURED', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED')
+    `;
+    const row = rows[0];
+    if (!row) throw new Error("Captured payment evidence is missing");
+    const snapshot = this.readSnapshot(row.financial_snapshot);
+    if (BigInt(snapshot.total) !== row.amount_paise)
+      throw new Error("Booking snapshot and captured payment amount differ");
+    const net = BigInt(snapshot.financial.netSlotAmountPaise);
+    const fee = BigInt(snapshot.financial.customerPlatformFee.amountPaise);
+    const commission = BigInt(snapshot.financial.partnerCommission.amountPaise);
+    const classificationResolved =
+      snapshot.financial.discountFunding === "NONE" && snapshot.tax === 0;
+    const entitlement = net >= commission ? net - commission : 0n;
+    const eligible = classificationResolved && net >= commission;
+    const entryId = randomUUID();
+    await tx.$executeRaw`
+      INSERT INTO financial_journal_entries
+        (id, source_event_key, event_type, booking_id, payment_id, venue_id, partner_id,
+         currency, occurred_at, capture_at, discount_funding, tax_treatment,
+         payout_eligible, exception_reason, policy_snapshot)
+      VALUES (${entryId}::uuid, ${event.source_event_key}, 'PAYMENT_CAPTURED',
+        ${row.booking_id}::uuid, ${row.payment_id}::uuid, ${row.venue_id}::uuid,
+        ${row.partner_id}::uuid, ${row.currency ?? "INR"}, ${event.occurred_at},
+        ${row.captured_at}, ${snapshot.financial.discountFunding}, 'NOT_APPLICABLE',
+        ${eligible}, ${eligible ? null : "Unresolved discount funding or negative entitlement"},
+        ${JSON.stringify(row.financial_snapshot)}::jsonb)
+    `;
+    const postings: Posting[] = [
+      { account: "CUSTOMER_COLLECTION", amount: row.amount_paise },
+      { account: "CUSTOMER_PLATFORM_FEE", amount: -fee },
+      { account: "PARTNER_GROSS", amount: -net },
+    ];
+    if (commission > 0n && commission <= net)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: commission },
+        { account: "PARTNER_COMMISSION", amount: -commission },
+      );
+    else if (commission > 0n)
+      postings.push(
+        { account: "RECOVERY_ADJUSTMENT", amount: commission },
+        { account: "PARTNER_COMMISSION", amount: -commission },
+      );
+    if (entitlement > 0n)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: entitlement },
+        { account: "PARTNER_ENTITLEMENT", amount: -entitlement },
+      );
+    await this.insertPostings(tx, entryId, row.currency ?? "INR", postings);
+  }
+
+  private async writeRefundJournal(
+    tx: Prisma.TransactionClient,
+    event: Event,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<
+      Array<{
+        refund_id: string;
+        booking_id: string;
+        payment_id: string;
+        amount_paise: bigint;
+        currency: string | null;
+        venue_id: string;
+        partner_id: string;
+      }>
+    >`
+      SELECT r.id refund_id, r.booking_id, r.payment_id, r.amount_paise, p.currency,
+        v.id venue_id, v.partner_id
+      FROM refunds r JOIN payments p ON p.id = r.payment_id
+      JOIN bookings b ON b.id = r.booking_id JOIN slots s ON s.id = b.slot_id
+      JOIN facilities f ON f.id = s.facility_id JOIN venues v ON v.id = f.venue_id
+      WHERE r.id = ${event.refund_id}::uuid AND r.status = 'PROCESSED'
+    `;
+    const row = rows[0];
+    if (!row) throw new Error("Processed refund evidence is missing");
+    const entryId = randomUUID();
+    await tx.$executeRaw`
+      INSERT INTO financial_journal_entries
+        (id, source_event_key, event_type, booking_id, payment_id, refund_id,
+         venue_id, partner_id, currency, occurred_at, discount_funding,
+         tax_treatment, payout_eligible, exception_reason)
+      VALUES (${entryId}::uuid, ${event.source_event_key}, 'REFUND_PROCESSED',
+        ${row.booking_id}::uuid, ${row.payment_id}::uuid, ${row.refund_id}::uuid,
+        ${row.venue_id}::uuid, ${row.partner_id}::uuid, ${row.currency ?? "INR"},
+        ${event.occurred_at}, 'UNCLASSIFIED', 'UNCLASSIFIED', false,
+        'Refund allocation requires original entitlement reconciliation')
+    `;
+    await this.insertPostings(tx, entryId, row.currency ?? "INR", [
+      { account: "CUSTOMER_COLLECTION", amount: -row.amount_paise },
+      { account: "REFUND_ADJUSTMENT", amount: row.amount_paise },
+    ]);
+  }
+
+  private async insertPostings(
+    tx: Prisma.TransactionClient,
+    entryId: string,
+    currency: string,
+    postings: Posting[],
+  ): Promise<void> {
+    const total = postings.reduce((sum, posting) => sum + posting.amount, 0n);
+    if (total !== 0n) throw new Error(`Unbalanced posting plan: ${total}`);
+    for (const posting of postings) {
+      if (posting.amount === 0n) continue;
+      await tx.$executeRaw`INSERT INTO financial_postings
+        (id, journal_entry_id, account, amount_paise, currency)
+        VALUES (${randomUUID()}::uuid, ${entryId}::uuid, ${posting.account},
+          ${posting.amount}, ${currency})`;
+    }
+  }
+
+  private async closeVenues(): Promise<void> {
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        venue_id: string;
+        currency: string;
+        occurred_at: Date;
+        cutoff_minutes: number;
+        gross_paise: bigint;
+        entitlement_paise: bigint;
+      }>
+    >`
+      SELECT j.id, j.venue_id, j.currency, j.occurred_at,
+        v.financial_cutoff_minutes cutoff_minutes,
+        COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'CUSTOMER_COLLECTION'), 0)::bigint gross_paise,
+        -COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'PARTNER_ENTITLEMENT'), 0)::bigint entitlement_paise
+      FROM financial_journal_entries j JOIN venues v ON v.id = j.venue_id
+      JOIN financial_postings p ON p.journal_entry_id = j.id
+      LEFT JOIN venue_financial_closing_entries ce ON ce.journal_entry_id = j.id
+      WHERE ce.journal_entry_id IS NULL
+      GROUP BY j.id, v.financial_cutoff_minutes ORDER BY j.occurred_at LIMIT 500
+    `;
+    const due = rows.filter((row) => {
+      const date = accountingDateForCapture(
+        row.occurred_at,
+        row.cutoff_minutes,
+      );
+      return closeDeadlineUtc(date, row.cutoff_minutes) <= new Date();
+    });
+    const groups = new Map<string, typeof due>();
+    for (const row of due) {
+      const date = accountingDateForCapture(
+        row.occurred_at,
+        row.cutoff_minutes,
+      );
+      const key = `${row.venue_id}|${date}|${row.currency}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    for (const [key, entries] of groups)
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`venue-close:${key}`}))`;
+        const [venueId, date, currency] = key.split("|");
+        const versions = await tx.$queryRaw<Array<{ version: number }>>`
+        SELECT COALESCE(max(version), 0)::int version FROM venue_financial_closings
+        WHERE venue_id = ${venueId}::uuid AND accounting_date = ${date}::date
+          AND currency = ${currency}`;
+        const version = (versions[0]?.version ?? 0) + 1;
+        const closingId = randomUUID();
+        const gross = entries.reduce((sum, row) => sum + row.gross_paise, 0n);
+        const entitlement = entries.reduce(
+          (sum, row) => sum + row.entitlement_paise,
+          0n,
+        );
+        await tx.$executeRaw`INSERT INTO venue_financial_closings
+        (id, venue_id, accounting_date, version, cutoff_minutes, currency,
+         gross_paise, net_entitlement_paise, is_adjustment)
+        VALUES (${closingId}::uuid, ${venueId}::uuid, ${date}::date, ${version},
+          ${entries[0].cutoff_minutes}, ${currency}, ${gross}, ${entitlement}, ${version > 1})`;
+        let insertedCount = 0;
+        for (const entry of entries)
+          insertedCount += await tx.$executeRaw`
+        INSERT INTO venue_financial_closing_entries (closing_id, journal_entry_id)
+        VALUES (${closingId}::uuid, ${entry.id}::uuid) ON CONFLICT (journal_entry_id) DO NOTHING`;
+        if (insertedCount === 0) {
+          await tx.$executeRaw`DELETE FROM venue_financial_closings WHERE id = ${closingId}::uuid`;
+          return;
+        }
+        await tx.$executeRaw`
+        UPDATE venue_financial_closings c SET
+          gross_paise = totals.gross,
+          net_entitlement_paise = totals.entitlement
+        FROM (
+          SELECT COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'CUSTOMER_COLLECTION'), 0)::bigint gross,
+            -COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'PARTNER_ENTITLEMENT'), 0)::bigint entitlement
+          FROM venue_financial_closing_entries ce
+          JOIN financial_postings p ON p.journal_entry_id = ce.journal_entry_id
+          WHERE ce.closing_id = ${closingId}::uuid
+        ) totals WHERE c.id = ${closingId}::uuid`;
+      });
+  }
+
+  private async generateSettlementBatches(): Promise<void> {
+    const holidayRows = await this.prisma.$queryRaw<
+      Array<{ holiday_date: Date }>
+    >`
+      SELECT holiday_date FROM banking_holidays`;
+    const holidays = new Set(
+      holidayRows.map((row) => row.holiday_date.toISOString().slice(0, 10)),
+    );
+    const workingDays = this.integerConfig("SETTLEMENT_WORKING_DAYS", 2, 0, 10);
+    const provider =
+      this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED";
+    const candidates = await this.prisma.$queryRaw<
+      Array<{
+        entry_id: string;
+        booking_id: string;
+        venue_id: string;
+        partner_id: string;
+        currency: string;
+        capture_at: Date;
+        cutoff_minutes: number;
+        amount_paise: bigint;
+        bank_account_id: string;
+        bank_account_version: number;
+        payout_limit_paise: bigint | null;
+      }>
+    >`
+      SELECT j.id entry_id, j.booking_id, j.venue_id, j.partner_id, j.currency,
+        j.capture_at, venue.financial_cutoff_minutes cutoff_minutes,
+        -p.amount_paise amount_paise, bank.id bank_account_id,
+        bank.version bank_account_version, partner.payout_limit_paise
+      FROM financial_journal_entries j
+      JOIN financial_postings p ON p.journal_entry_id = j.id AND p.account = 'PARTNER_ENTITLEMENT'
+      JOIN payments pay ON pay.id = j.payment_id AND pay.gateway_settled_at IS NOT NULL
+      JOIN venues venue ON venue.id = j.venue_id
+      JOIN partners partner ON partner.id = j.partner_id AND partner.status = 'ACTIVE'
+      JOIN LATERAL (
+        SELECT id, version FROM partner_bank_accounts
+        WHERE partner_id = j.partner_id AND status = 'APPROVED'
+          AND beneficiary_approved_at IS NOT NULL
+        ORDER BY is_primary DESC, reviewed_at DESC NULLS LAST LIMIT 1
+      ) bank ON true
+      LEFT JOIN settlement_allocations a ON a.journal_entry_id = j.id
+      WHERE j.payout_eligible = true AND j.capture_at IS NOT NULL
+        AND a.journal_entry_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.booking_id = j.booking_id
+          AND r.status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'EXCEPTION_REVIEW'))
+      ORDER BY j.capture_at LIMIT 500
+    `;
+    const now = new Date();
+    const ready = candidates
+      .map((row) => ({
+        ...row,
+        eligibility: settlementEligibilityAt(
+          row.capture_at,
+          row.cutoff_minutes,
+          workingDays,
+          holidays,
+        ),
+      }))
+      .filter((row) => row.eligibility <= now);
+    const groups = new Map<string, typeof ready>();
+    for (const row of ready) {
+      const cycle = row.eligibility.toISOString().slice(0, 10);
+      const key = `${row.partner_id}|${row.bank_account_id}|${row.bank_account_version}|${row.currency}|${cycle}|${provider}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    for (const [key, allocations] of groups)
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`settlement:${key}`}))`;
+        const stillAvailable = await tx.$queryRaw<
+          Array<{ id: string }>
+        >(Prisma.sql`
+        SELECT j.id FROM financial_journal_entries j
+        WHERE j.id IN (${Prisma.join(allocations.map((item) => item.entry_id))})
+          AND NOT EXISTS (SELECT 1 FROM settlement_allocations a WHERE a.journal_entry_id = j.id)
+        FOR UPDATE`);
+        const availableIds = new Set(stillAvailable.map((item) => item.id));
+        const pending = allocations.filter((item) =>
+          availableIds.has(item.entry_id),
+        );
+        if (pending.length === 0) return;
+        const [
+          partnerId,
+          bankId,
+          bankVersion,
+          currency,
+          cycle,
+          selectedProvider,
+        ] = key.split("|");
+        const limit = pending[0].payout_limit_paise;
+        const open = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM settlement_batches
+          WHERE partner_id = ${partnerId}::uuid AND bank_account_id = ${bankId}::uuid
+            AND bank_account_version = ${Number(bankVersion)} AND currency = ${currency}
+            AND cycle_date = ${cycle}::date AND provider = ${selectedProvider}
+            AND (status = 'READY' OR (status = 'HELD' AND hold_reason IN
+              ('SETTLEMENT_PROVIDER_DISABLED', 'PARTNER_PAYOUT_LIMIT')))
+          ORDER BY created_at FOR UPDATE LIMIT 1`;
+        let batchId = open[0]?.id;
+        if (!batchId) {
+          const versions = await tx.$queryRaw<Array<{ version: number }>>`
+            SELECT count(*)::int + 1 version FROM settlement_batches
+            WHERE partner_id = ${partnerId}::uuid AND bank_account_id = ${bankId}::uuid
+              AND bank_account_version = ${Number(bankVersion)} AND currency = ${currency}
+              AND cycle_date = ${cycle}::date AND provider = ${selectedProvider}`;
+          batchId = randomUUID();
+          const amount = pending.reduce(
+            (sum, row) => sum + row.amount_paise,
+            0n,
+          );
+          const heldReason =
+            selectedProvider === "DISABLED"
+              ? "SETTLEMENT_PROVIDER_DISABLED"
+              : limit !== null && amount > limit
+                ? "PARTNER_PAYOUT_LIMIT"
+                : null;
+          await tx.$executeRaw`
+            INSERT INTO settlement_batches
+              (id, idempotency_key, partner_id, bank_account_id, bank_account_version,
+               currency, cycle_date, provider, status, amount_paise, eligibility_at, hold_reason)
+            VALUES (${batchId}::uuid, ${`settlement:${key}:v${versions[0]?.version ?? 1}`},
+              ${partnerId}::uuid, ${bankId}::uuid, ${Number(bankVersion)}, ${currency},
+              ${cycle}::date, ${selectedProvider}, ${heldReason ? "HELD" : "READY"},
+              ${amount}, ${pending[0].eligibility}, ${heldReason})`;
+        }
+        for (const allocation of pending) {
+          const allocated = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO settlement_allocations
+            (id, batch_id, journal_entry_id, booking_id, venue_id, amount_paise)
+          VALUES (${randomUUID()}::uuid, ${batchId}::uuid, ${allocation.entry_id}::uuid,
+            ${allocation.booking_id}::uuid, ${allocation.venue_id}::uuid, ${allocation.amount_paise})
+          ON CONFLICT (journal_entry_id) DO NOTHING RETURNING id`;
+          if (!allocated[0]) continue;
+          const ledgerId = randomUUID();
+          const source = `settlement-allocation:${allocation.entry_id}`;
+          await tx.$executeRaw`
+          INSERT INTO financial_journal_entries
+            (id, source_event_key, event_type, booking_id, payment_id, venue_id,
+             partner_id, currency, occurred_at, capture_at, discount_funding,
+             tax_treatment, payout_eligible, policy_snapshot)
+          SELECT ${ledgerId}::uuid, ${source}, 'SETTLEMENT_ALLOCATED', booking_id,
+            payment_id, venue_id, partner_id, currency, now(), capture_at,
+            discount_funding, tax_treatment, false, policy_snapshot
+          FROM financial_journal_entries WHERE id = ${allocation.entry_id}::uuid`;
+          await this.insertPostings(tx, ledgerId, currency, [
+            { account: "PARTNER_ENTITLEMENT", amount: allocation.amount_paise },
+            {
+              account: "SETTLEMENT_ALLOCATION",
+              amount: -allocation.amount_paise,
+            },
+          ]);
+        }
+        await tx.$executeRaw`
+          UPDATE settlement_batches batch SET
+            amount_paise = totals.amount_paise,
+            eligibility_at = LEAST(batch.eligibility_at, ${pending[0].eligibility}),
+            status = CASE
+              WHEN batch.provider = 'DISABLED' THEN 'HELD'
+              WHEN ${limit}::bigint IS NOT NULL AND totals.amount_paise > ${limit}::bigint THEN 'HELD'
+              ELSE 'READY'
+            END,
+            hold_reason = CASE
+              WHEN batch.provider = 'DISABLED' THEN 'SETTLEMENT_PROVIDER_DISABLED'
+              WHEN ${limit}::bigint IS NOT NULL AND totals.amount_paise > ${limit}::bigint
+                THEN 'PARTNER_PAYOUT_LIMIT'
+              ELSE NULL
+            END,
+            updated_at = now()
+          FROM (SELECT COALESCE(sum(amount_paise), 0)::bigint amount_paise
+            FROM settlement_allocations WHERE batch_id = ${batchId}::uuid) totals
+          WHERE batch.id = ${batchId}::uuid AND totals.amount_paise > 0`;
+      });
+  }
+
+  private async executePayouts(): Promise<void> {
+    if (!this.booleanConfig("PAYOUT_AUTOMATION_ENABLED", false)) return;
+    if (this.booleanConfig("PAYOUT_KILL_SWITCH", true)) return;
+    const provider =
+      this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED";
+    if (
+      provider !== "FAKE" ||
+      !this.booleanConfig("PAYOUT_FAKE_PROVIDER_ENABLED", false)
+    )
+      return;
+    const minimum = BigInt(
+      this.integerConfig("MINIMUM_PAYOUT_PAISE", 100, 1, 10_000_000),
+    );
+    const dailyLimit = BigInt(
+      this.integerConfig(
+        "DAILY_PAYOUT_LIMIT_PAISE",
+        10_000_000,
+        1,
+        2_000_000_000,
+      ),
+    );
+    await this.submitCreatedFakeAttempts();
+    for (let count = 0; count < 20; count += 1) {
+      const prepared = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('activ:daily-payout-limit'))`;
+        const rows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            amount_paise: bigint;
+            payout_limit_paise: bigint | null;
+          }>
+        >`
+            SELECT b.id, b.amount_paise, partner.payout_limit_paise
+            FROM settlement_batches b
+            JOIN partner_bank_accounts bank ON bank.id = b.bank_account_id
+              AND bank.version = b.bank_account_version AND bank.status = 'APPROVED'
+              AND bank.beneficiary_approved_at IS NOT NULL
+            JOIN partners partner ON partner.id = b.partner_id AND partner.status = 'ACTIVE'
+            WHERE b.status = 'READY' AND b.provider = 'FAKE' AND b.eligibility_at <= now()
+            ORDER BY b.eligibility_at FOR UPDATE OF b SKIP LOCKED LIMIT 1`;
+        const batch = rows[0];
+        if (!batch) return null;
+
+        await tx.$queryRaw`
+          SELECT booking.id FROM bookings booking
+          JOIN settlement_allocations allocation ON allocation.booking_id = booking.id
+          WHERE allocation.batch_id = ${batch.id}::uuid FOR UPDATE OF booking`;
+        const refunds = await tx.$queryRaw<Array<{ exists: boolean }>>`
+          SELECT EXISTS(
+            SELECT 1 FROM refunds refund
+            JOIN settlement_allocations allocation ON allocation.booking_id = refund.booking_id
+            WHERE allocation.batch_id = ${batch.id}::uuid
+              AND refund.status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'EXCEPTION_REVIEW')
+          ) exists`;
+        if (refunds[0]?.exists) {
+          await tx.$executeRaw`UPDATE settlement_batches SET status = 'HELD',
+            hold_reason = 'REFUND_AFTER_ALLOCATION', updated_at = now()
+            WHERE id = ${batch.id}::uuid AND status = 'READY'`;
+          return { held: true } as const;
+        }
+
+        const paid = await tx.$queryRaw<Array<{ total: bigint }>>`
+          SELECT COALESCE(sum(amount_paise), 0)::bigint total FROM settlement_batches
+          WHERE status IN ('PROCESSING', 'UNKNOWN', 'COMPLETED')
+            AND updated_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`;
+        const reason =
+          batch.amount_paise < minimum
+            ? "BELOW_MINIMUM_PAYOUT"
+            : batch.payout_limit_paise !== null &&
+                batch.amount_paise > batch.payout_limit_paise
+              ? "PARTNER_PAYOUT_LIMIT"
+              : (paid[0]?.total ?? 0n) + batch.amount_paise > dailyLimit
+                ? "DAILY_PAYOUT_LIMIT"
+                : null;
+        if (reason) {
+          await tx.$executeRaw`UPDATE settlement_batches SET status = 'HELD',
+            hold_reason = ${reason}, updated_at = now()
+            WHERE id = ${batch.id}::uuid AND status = 'READY'`;
+          return { held: true } as const;
+        }
+
+        const numbers = await tx.$queryRaw<Array<{ next: number }>>`
+          SELECT COALESCE(max(attempt_number), 0)::int + 1 next FROM payout_attempts
+          WHERE batch_id = ${batch.id}::uuid`;
+        const attemptNumber = numbers[0]?.next ?? 1;
+        const attemptId = randomUUID();
+        await tx.$executeRaw`INSERT INTO payout_attempts
+          (id, batch_id, attempt_number, idempotency_key, provider, status)
+          VALUES (${attemptId}::uuid, ${batch.id}::uuid, ${attemptNumber},
+            ${`payout:${batch.id}:${attemptNumber}`}, 'FAKE', 'CREATED')`;
+        const moved = await tx.$executeRaw`UPDATE settlement_batches
+          SET status = 'PROCESSING', hold_reason = NULL, updated_at = now()
+          WHERE id = ${batch.id}::uuid AND status = 'READY'`;
+        if (moved !== 1) throw new Error("Payout batch ownership was lost");
+        return {
+          held: false,
+          attemptId,
+          batchId: batch.id,
+          attemptNumber,
+        } as const;
+      });
+      if (!prepared) break;
+      if (prepared.held) continue;
+      await this.submitCreatedFakeAttempt(
+        prepared.attemptId,
+        prepared.batchId,
+        prepared.attemptNumber,
+      );
+    }
+  }
+
+  private async submitCreatedFakeAttempts(): Promise<void> {
+    const attempts = await this.prisma.$queryRaw<
+      Array<{ id: string; batch_id: string; attempt_number: number }>
+    >`
+      SELECT attempt.id, attempt.batch_id, attempt.attempt_number
+      FROM payout_attempts attempt
+      JOIN settlement_batches batch ON batch.id = attempt.batch_id
+      WHERE attempt.provider = 'FAKE' AND attempt.status = 'CREATED'
+        AND batch.status = 'PROCESSING'
+      ORDER BY attempt.created_at LIMIT 20`;
+    for (const attempt of attempts)
+      await this.submitCreatedFakeAttempt(
+        attempt.id,
+        attempt.batch_id,
+        attempt.attempt_number,
+      );
+  }
+
+  private async submitCreatedFakeAttempt(
+    attemptId: string,
+    batchId: string,
+    attemptNumber: number,
+  ): Promise<void> {
+    // A real adapter must reconcile this stable key before retrying an
+    // uncertain call. No database transaction spans the provider boundary.
+    await this.prisma.$transaction(async (tx) => {
+      const moved =
+        await tx.$executeRaw`UPDATE payout_attempts SET status = 'UNKNOWN',
+        provider_reference = ${`fake:${batchId}:${attemptNumber}`}, updated_at = now()
+        WHERE id = ${attemptId}::uuid AND status = 'CREATED'`;
+      if (moved === 0) return;
+      await tx.$executeRaw`UPDATE settlement_batches SET status = 'UNKNOWN',
+        updated_at = now() WHERE id = ${batchId}::uuid AND status = 'PROCESSING'`;
+    });
+  }
+
+  private async reconcilePayouts(): Promise<void> {
+    if (
+      (this.config.get<string>("SETTLEMENT_PROVIDER") ?? "DISABLED") !== "FAKE"
+    )
+      return;
+    const attempts = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        batch_id: string;
+        amount_paise: bigint;
+        currency: string;
+        partner_id: string;
+        provider_reference: string;
+      }>
+    >`
+      SELECT a.id, a.batch_id, b.amount_paise, b.currency, b.partner_id, a.provider_reference
+      FROM payout_attempts a JOIN settlement_batches b ON b.id = a.batch_id
+      WHERE a.status = 'UNKNOWN' AND a.provider = 'FAKE' AND a.provider_reference IS NOT NULL
+      ORDER BY a.created_at LIMIT 50`;
+    const fakeResult =
+      this.config.get<string>("FAKE_PAYOUT_RESULT") ?? "CONFIRMED";
+    if (fakeResult === "TIMEOUT") return;
+    for (const attempt of attempts) {
+      if (fakeResult === "FAILED") {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`UPDATE payout_attempts SET status = 'FAILED',
+            error = 'Fake provider rejected payout', updated_at = now()
+            WHERE id = ${attempt.id}::uuid AND status = 'UNKNOWN'`;
+          await tx.$executeRaw`UPDATE settlement_batches SET status = 'FAILED',
+            hold_reason = 'PROVIDER_REJECTED', updated_at = now()
+            WHERE id = ${attempt.batch_id}::uuid AND status = 'UNKNOWN'`;
+        });
+        continue;
+      }
+      await this.prisma.$transaction(async (tx) => {
+        const payoutEvent =
+          fakeResult === "REVERSED" ? "PAYOUT_REVERSED" : "PAYOUT_COMPLETED";
+        const source = `${payoutEvent.toLowerCase()}:${attempt.id}`;
+        const existing = await tx.$queryRaw<Array<{ exists: boolean }>>`
+        SELECT EXISTS(SELECT 1 FROM financial_journal_entries WHERE source_event_key = ${source}) exists`;
+        if (!existing[0]?.exists) {
+          const allocation = await tx.$queryRaw<
+            Array<{ booking_id: string; venue_id: string }>
+          >`
+          SELECT booking_id, venue_id FROM settlement_allocations
+          WHERE batch_id = ${attempt.batch_id}::uuid ORDER BY created_at LIMIT 1`;
+          if (!allocation[0]) throw new Error("Payout batch has no allocation");
+          const entryId = randomUUID();
+          await tx.$executeRaw`INSERT INTO financial_journal_entries
+          (id, source_event_key, event_type, booking_id, venue_id, partner_id, currency,
+           occurred_at, discount_funding, tax_treatment, payout_eligible)
+          VALUES (${entryId}::uuid, ${source}, ${payoutEvent},
+            ${allocation[0].booking_id}::uuid, ${allocation[0].venue_id}::uuid,
+            ${attempt.partner_id}::uuid, ${attempt.currency}, now(), 'NONE', 'NOT_APPLICABLE', false)`;
+          await this.insertPostings(tx, entryId, attempt.currency, [
+            { account: "SETTLEMENT_ALLOCATION", amount: attempt.amount_paise },
+            {
+              account:
+                fakeResult === "REVERSED" ? "REVERSAL" : "COMPLETED_PAYOUT",
+              amount: -attempt.amount_paise,
+            },
+          ]);
+        }
+        await tx.$executeRaw`UPDATE payout_attempts SET status = ${fakeResult === "REVERSED" ? "REVERSED" : "CONFIRMED"},
+        bank_utr = ${fakeResult === "REVERSED" ? null : `FAKEUTR${attempt.id.replace(/-/g, "").slice(0, 16)}`}, updated_at = now()
+        WHERE id = ${attempt.id}::uuid AND status = 'UNKNOWN'`;
+        await tx.$executeRaw`UPDATE settlement_batches SET status = ${fakeResult === "REVERSED" ? "REVERSED" : "COMPLETED"},
+        updated_at = now() WHERE id = ${attempt.batch_id}::uuid AND status = 'UNKNOWN'`;
+      });
+    }
+  }
+
+  private async monitorRefunds(): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'stale-refund:' || id, 'STALE_REFUND', 'WARNING',
+        'refund', id::text, jsonb_build_object('status', status, 'updatedAt', updated_at)
+      FROM refunds WHERE status = 'PROCESSING' AND updated_at < now() - interval '15 minutes'
+      ON CONFLICT (exception_key) DO NOTHING`;
+  }
+
+  private async monitorEligibility(): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'unclassified-entry:' || id, 'UNCLASSIFIED_FINANCIAL_ENTRY',
+        'WARNING', 'journal_entry', id::text,
+        jsonb_build_object('reason', exception_reason, 'bookingId', booking_id)
+      FROM financial_journal_entries WHERE payout_eligible = false
+        AND event_type = 'PAYMENT_CAPTURED' AND exception_reason IS NOT NULL
+      ON CONFLICT (exception_key) DO NOTHING`;
+  }
+
+  private async monitorExceptions(): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'exhausted-event:' || id, 'FINANCIAL_EVENT_RETRIES_EXHAUSTED',
+        'CRITICAL', 'financial_event', id::text,
+        jsonb_build_object('eventType', event_type, 'lastError', last_error, 'attempts', attempt_count)
+      FROM financial_events WHERE status = 'FAILED' AND attempt_count >= 10
+      ON CONFLICT (exception_key) DO UPDATE SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'stale-job:' || job_key, 'STALE_FINANCIAL_JOB', 'CRITICAL',
+        'worker_job', job_key, jsonb_build_object('leaseExpiresAt', lease_expires_at)
+      FROM financial_worker_jobs WHERE status = 'PROCESSING' AND lease_expires_at < now()
+      ON CONFLICT (exception_key) DO UPDATE SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'refund-after-payout:' || r.id, 'REFUND_AFTER_PAYOUT', 'CRITICAL',
+        'refund', r.id::text, jsonb_build_object('bookingId', r.booking_id, 'amountPaise', r.amount_paise::text)
+      FROM refunds r JOIN settlement_allocations a ON a.booking_id = r.booking_id
+      JOIN settlement_batches b ON b.id = a.batch_id
+      WHERE r.status = 'PROCESSED' AND b.status = 'COMPLETED'
+      ON CONFLICT (exception_key) DO NOTHING`;
+  }
+
+  private async heartbeat(starting: boolean): Promise<void> {
+    try {
+      await this.prisma.$executeRaw`
+        INSERT INTO financial_worker_heartbeats
+          (worker_id, started_at, heartbeat_at, version, metadata)
+        VALUES (${this.workerId}, now(), now(), ${process.env.npm_package_version ?? "unknown"},
+          ${JSON.stringify({ pid: process.pid, hostname: hostname() })}::jsonb)
+        ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = now(),
+          metadata = EXCLUDED.metadata`;
+      if (starting)
+        this.logger.log(`Financial worker ${this.workerId} started`);
+    } catch (error) {
+      this.logger.error("Financial worker heartbeat failed", error);
+    }
+  }
+
+  private readSnapshot(value: unknown) {
+    const snapshot = value as {
+      schemaVersion?: number;
+      total?: number;
+      tax?: number;
+      financial?: {
+        netSlotAmountPaise?: number;
+        discountFunding?: string;
+        customerPlatformFee?: { amountPaise?: number };
+        partnerCommission?: { amountPaise?: number };
+      };
+    };
+    const amounts = [
+      snapshot.total,
+      snapshot.tax,
+      snapshot.financial?.netSlotAmountPaise,
+      snapshot.financial?.customerPlatformFee?.amountPaise,
+      snapshot.financial?.partnerCommission?.amountPaise,
+    ];
+    if (
+      snapshot.schemaVersion !== 2 ||
+      amounts.some(
+        (amount) => !Number.isSafeInteger(amount) || Number(amount) < 0,
+      ) ||
+      !snapshot.financial?.discountFunding
+    )
+      throw new Error("Invalid immutable booking financial snapshot");
+    return snapshot as Required<typeof snapshot> & {
+      financial: {
+        netSlotAmountPaise: number;
+        discountFunding: string;
+        customerPlatformFee: { amountPaise: number };
+        partnerCommission: { amountPaise: number };
+      };
+    };
+  }
+
+  private integerConfig(
+    key: string,
+    fallback: number,
+    minimum: number,
+    maximum: number,
+  ): number {
+    const value = Number(this.config.get<string>(key) ?? fallback);
+    if (!Number.isInteger(value) || value < minimum || value > maximum)
+      throw new Error(
+        `${key} must be an integer between ${minimum} and ${maximum}`,
+      );
+    return value;
+  }
+
+  private booleanConfig(key: string, fallback: boolean): boolean {
+    const value = this.config.get<string>(key);
+    if (value === undefined) return fallback;
+    if (value !== "true" && value !== "false")
+      throw new Error(`${key} must be true or false`);
+    return value === "true";
+  }
+}
