@@ -72,4 +72,91 @@ describe("BookingService", () => {
       service.createAttempt("user", "request", "slot", 2),
     ).rejects.toThrow("Exactly one court can be booked per attempt");
   });
+
+  it("resolves financial policies from the venue city code, not the partner display city", async () => {
+    const resolveForVenue = jest.fn().mockResolvedValue({
+      partnerCommission: {
+        id: "commission-venue-city",
+        policyType: "PARTNER_COMMISSION",
+        scope: "CITY",
+        rateBps: 500,
+        version: 1,
+        effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+      },
+      customerPlatformFee: {
+        id: "fee-venue-city",
+        policyType: "CUSTOMER_PLATFORM_FEE",
+        scope: "CITY",
+        rateBps: 250,
+        version: 1,
+        effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+      },
+    });
+    const created = {
+      id: "attempt",
+      userId: "user",
+      slotId: "slot",
+      quantity: 1,
+      status: "HELD",
+      expiresAt: new Date(Date.now() + 60_000),
+      quoteSnapshot: {},
+      idempotencyKey: "attempt-key",
+    };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      bookingAttempt: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }),
+        create: jest.fn().mockResolvedValue(created),
+      },
+      slot: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: "slot",
+          status: "AVAILABLE",
+          startsAt: new Date(Date.now() + 60_000),
+          endsAt: new Date(Date.now() + 3_660_000),
+          facilityId: "facility",
+          pricePaise: 10_000n,
+          bookedQuantity: 0,
+          facility: {
+            id: "facility",
+            venueId: "venue",
+            onboardingData: { numberOfCourt: 1 },
+            venue: {
+              id: "venue",
+              partnerId: "partner",
+              cityCode: "venue-city-code",
+              partnerProfile: { city: "Partner Display City", state: "Venue State" },
+            },
+          },
+        }),
+      },
+      partnerVenueService: {
+        findFirst: jest.fn().mockResolvedValue({ onboardingData: { numberOfCourt: 1 }, answers: [] }),
+      },
+      partnerWalkInReservation: { count: jest.fn().mockResolvedValue(0) },
+    };
+    const prisma = { $transaction: jest.fn((callback) => callback(tx)) };
+    const service = new BookingService(prisma as never) as any;
+    service.financialPolicies = { resolveForVenue };
+
+    await service.createAttempt("user", "attempt-key", "slot", 1);
+
+    expect(resolveForVenue).toHaveBeenCalledWith(
+      tx,
+      "venue",
+      "partner",
+      { countryCode: "IN", stateCode: "Venue State", cityCode: "venue-city-code" },
+    );
+    expect(tx.bookingAttempt.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        quoteSnapshot: expect.objectContaining({
+          financial: expect.objectContaining({
+            partnerCommission: expect.objectContaining({ rateBps: 500 }),
+            customerPlatformFee: expect.objectContaining({ rateBps: 250 }),
+          }),
+        }),
+      }),
+    }));
+  });
 });

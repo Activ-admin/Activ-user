@@ -476,7 +476,7 @@ export class BookingService {
           ? {
               countryCode: "IN",
               stateCode: slot.facility.venue.partnerProfile.state,
-              cityCode: slot.facility.venue.partnerProfile.city || slot.facility.venue.cityCode,
+              cityCode: slot.facility.venue.cityCode,
             }
           : null,
       );
