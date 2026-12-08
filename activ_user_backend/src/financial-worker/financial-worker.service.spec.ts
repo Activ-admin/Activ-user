@@ -231,3 +231,14 @@ describe("payout race and restart safeguards", () => {
     expect(sqlText(tx.$executeRaw)).toContain("status = 'PROCESSING'");
   });
 });
+
+describe("refund settlement safety", () => {
+  it("holds ready batches and records phase-specific exceptions", async () => {
+    const { service, prisma } = serviceWith({ REFUND_ENTITLEMENT_POLICY: "MANUAL_REVIEW" });
+    prisma.$executeRaw.mockResolvedValue(1);
+    await service.monitorRefunds();
+    expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_ALLOCATION");
+    expect(sqlText(prisma.$executeRaw)).toContain("REFUND_DURING_PAYOUT");
+    expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_PAYOUT");
+  });
+});

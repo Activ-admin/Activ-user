@@ -1,5 +1,5 @@
 import { PaymentsService } from "./payments.service";
-import { PaymentStatus, Prisma, RefundStatus } from "@prisma/client";
+import { PaymentStatus, Prisma } from "@prisma/client";
 import { createHash, createHmac } from "node:crypto";
 
 const serviceWith = (prisma: any) =>
@@ -265,6 +265,28 @@ describe("PaymentsService RazorpayX webhook security", () => {
     expect(adapter.processWebhook).toHaveBeenCalledTimes(1);
   });
 
+  it("accepts the controlled previous webhook secret during rotation", async () => {
+    const adapter = { processWebhook: jest.fn().mockResolvedValue(undefined) };
+    const prisma: any = {
+      paymentWebhookEvent: {
+        create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([
+        { payload: JSON.parse(raw.toString()), attempt_count: 1 },
+      ]),
+    };
+    const service = new PaymentsService(prisma, {
+      get: jest.fn((key: string, fallback?: unknown) =>
+        key === "RAZORPAYX_WEBHOOK_SECRET" ? "new-secret"
+          : key === "RAZORPAYX_WEBHOOK_SECRET_PREVIOUS" ? "old-secret"
+            : key === "RAZORPAYX_MODE" ? "TEST" : fallback),
+    } as any, adapter as any);
+    const signature = createHmac("sha256", "old-secret").update(raw).digest("hex");
+    await expect(service.handleRazorpayXWebhook(signature, "evt_rotation", raw))
+      .resolves.toEqual({ received: true, processing: false });
+  });
+
   it("acknowledges an identical duplicate without processing twice", async () => {
     const hash = createHash("sha256").update(raw).digest("hex");
     const duplicate = new Prisma.PrismaClientKnownRequestError("duplicate", {
@@ -287,6 +309,61 @@ describe("PaymentsService RazorpayX webhook security", () => {
       service.handleRazorpayXWebhook(signature, "evt_duplicate", raw),
     ).resolves.toEqual({ received: true, status: "PROCESSED" });
     expect(adapter.processWebhook).not.toHaveBeenCalled();
+  });
+});
+
+describe("PaymentsService gateway settlement evidence", () => {
+  const evidence = {
+    entity_id: "pay_1",
+    type: "payment",
+    settled: true,
+    settled_at: 1_797_000_000,
+    settlement_id: "setl_1",
+    settlement_utr: "utr_1",
+    amount: 10_000,
+    currency: "INR",
+  };
+
+  it("records only matching authoritative payment reconciliation evidence", async () => {
+    const prisma: any = {
+      payment: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "payment", amountPaise: 10_000n, currency: "INR",
+          gatewaySettlementId: null, gatewaySettlementUtr: null, gatewaySettledAt: null,
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      $executeRaw: jest.fn(),
+    };
+    await (serviceWith(prisma) as any).applyGatewaySettlement(evidence);
+    expect(prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: "payment" },
+      data: expect.objectContaining({
+        gatewaySettlementId: "setl_1",
+        gatewaySettlementUtr: "utr_1",
+        gatewaySettledAt: new Date(evidence.settled_at * 1000),
+      }),
+    });
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("quarantines conflicting delayed evidence instead of overwriting settlement truth", async () => {
+    const prisma: any = {
+      payment: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "payment", amountPaise: 10_000n, currency: "INR",
+          gatewaySettlementId: "setl_1", gatewaySettlementUtr: "utr_1",
+          gatewaySettledAt: new Date(evidence.settled_at * 1000),
+        }),
+        update: jest.fn(),
+      },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    };
+    await (serviceWith(prisma) as any).applyGatewaySettlement({
+      ...evidence, settlement_id: "setl_other",
+    });
+    expect(prisma.payment.update).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
   });
 });
 

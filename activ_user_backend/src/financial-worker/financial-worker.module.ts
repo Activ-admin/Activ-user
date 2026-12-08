@@ -4,6 +4,7 @@ import { DatabaseModule } from "../database/database.module";
 import { PaymentsService } from "../payments/payments.service";
 import { RazorpayXService } from "../payments/razorpayx.service";
 import { FinancialWorkerService } from "./financial-worker.service";
+import { validateRazorpayXCredentialMode } from "../payments/razorpayx-config";
 
 export function validateWorkerConfig(config: Record<string, unknown>) {
   if (config.FINANCIAL_WORKER_ENABLED !== "true")
@@ -15,6 +16,8 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
     throw new Error("FINANCIAL_TIMEZONE must be Asia/Kolkata");
   if (config.SETTLEMENT_BATCH_MODE && config.SETTLEMENT_BATCH_MODE !== "DAILY")
     throw new Error("Only DAILY settlement batches are implemented");
+  if (String(config.REFUND_ENTITLEMENT_POLICY ?? "MANUAL_REVIEW") !== "MANUAL_REVIEW")
+    throw new Error("Only the fail-closed MANUAL_REVIEW refund entitlement policy is approved");
   const provider = String(config.SETTLEMENT_PROVIDER ?? "DISABLED");
   if (!["DISABLED", "FAKE", "RAZORPAYX"].includes(provider))
     throw new Error(
@@ -32,10 +35,10 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
       "RAZORPAYX_KEY_SECRET",
       "RAZORPAYX_ACCOUNT_NUMBER",
       "RAZORPAYX_MODE",
+      "BANK_DATA_ENCRYPTION_KEY",
     ])
       if (!config[key]) throw new Error(`${key} is required for RazorpayX`);
-    if (!["TEST", "LIVE"].includes(String(config.RAZORPAYX_MODE)))
-      throw new Error("RAZORPAYX_MODE must be TEST or LIVE");
+    validateRazorpayXCredentialMode(config);
     if (String(config.PAYOUT_MODE ?? "NEFT") !== "NEFT")
       throw new Error("Only NEFT payouts are implemented");
   }

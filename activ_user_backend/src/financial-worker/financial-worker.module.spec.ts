@@ -1,8 +1,11 @@
 process.env.FINANCIAL_WORKER_ENABLED = "true";
 process.env.DATABASE_URL = "postgresql://local/test";
 
-const { validateWorkerConfig } =
+// Environment must be set before Nest evaluates ConfigModule.
+const workerModule =
+// eslint-disable-next-line @typescript-eslint/no-require-imports
   require("./financial-worker.module") as typeof import("./financial-worker.module");
+const { validateWorkerConfig } = workerModule;
 
 const base = {
   FINANCIAL_WORKER_ENABLED: "true",
@@ -39,14 +42,33 @@ describe("financial worker configuration", () => {
       validateWorkerConfig({
         ...base,
         SETTLEMENT_PROVIDER: "RAZORPAYX",
-        RAZORPAYX_KEY_ID: "key",
+        RAZORPAYX_KEY_ID: "rzp_test_key",
         RAZORPAYX_KEY_SECRET: "secret",
         RAZORPAYX_ACCOUNT_NUMBER: "account",
         RAZORPAYX_MODE: "TEST",
+        BANK_DATA_ENCRYPTION_KEY: "test-key-present",
         PAYOUT_MODE: "NEFT",
         PAYOUT_AUTOMATION_ENABLED: "false",
         PAYOUT_KILL_SWITCH: "true",
       }),
     ).toMatchObject({ RAZORPAYX_MODE: "TEST" });
+  });
+
+  it("rejects Test and Live credential mismatches", () => {
+    expect(() => validateWorkerConfig({
+      ...base,
+      SETTLEMENT_PROVIDER: "RAZORPAYX",
+      RAZORPAYX_KEY_ID: "rzp_live_key",
+      RAZORPAYX_KEY_SECRET: "secret",
+      RAZORPAYX_ACCOUNT_NUMBER: "account",
+      RAZORPAYX_MODE: "TEST",
+      BANK_DATA_ENCRYPTION_KEY: "test-key-present",
+    })).toThrow(/does not match/);
+  });
+
+  it("fails closed for unapproved automated refund allocation policies", () => {
+    expect(() => validateWorkerConfig({
+      ...base, REFUND_ENTITLEMENT_POLICY: "PROPORTIONAL",
+    })).toThrow(/MANUAL_REVIEW/);
   });
 });

@@ -1,6 +1,7 @@
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class AppInpuField extends StatelessWidget {
   final TextEditingController controller;
@@ -18,6 +19,7 @@ class AppInpuField extends StatelessWidget {
   final VoidCallback? onTap;
   final bool readOnly;
   final double borderRadius;
+  final List<TextInputFormatter>? inputFormatters;
 
   const AppInpuField({
     super.key,
@@ -36,6 +38,7 @@ class AppInpuField extends StatelessWidget {
     this.onTap,
     this.readOnly = false,
     this.borderRadius = 8,
+    this.inputFormatters,
   });
 
   @override
@@ -50,6 +53,7 @@ class AppInpuField extends StatelessWidget {
       onChanged: onChanged,
       onTap: onTap,
       readOnly: readOnly,
+      inputFormatters: inputFormatters,
       style: TextStyle(
         color: enabled ? AppColors.textPrimary : AppColors.grey,
         fontSize: 16,

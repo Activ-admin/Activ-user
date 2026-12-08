@@ -22,6 +22,7 @@ import { KeepAliveModule } from "./keepalive/keep-alive.module";
 import { MediaModule } from "./media/media.module";
 import { WebsiteModule } from "./website/website.module";
 import { ScheduleModule } from "@nestjs/schedule";
+import { validateRazorpayXCredentialMode } from "./payments/razorpayx-config";
 
 @Module({
   imports: [
@@ -59,9 +60,11 @@ import { ScheduleModule } from "@nestjs/schedule";
               "RAZORPAYX_ACCOUNT_NUMBER",
               "RAZORPAYX_WEBHOOK_SECRET",
               "RAZORPAYX_MODE",
+              "BANK_DATA_ENCRYPTION_KEY",
             ])
               if (!config[key])
                 throw new Error(`${key} is required for RazorpayX`);
+            validateRazorpayXCredentialMode(config);
           }
           if (config.DEMO_OTP !== "true") {
             for (const key of [

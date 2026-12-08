@@ -22,7 +22,10 @@ export type FinancialQuote = {
   financial: {
     slotAmountPaise: number;
     netSlotAmountPaise: number;
-    discountFunding: "NONE" | "UNCLASSIFIED";
+    discountFunding: "NONE" | "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED";
+    platformFundedDiscountPaise: number;
+    partnerFundedDiscountPaise: number;
+    partnerNetBasePaise: number;
     partnerCommission: PolicyCharge;
     customerPlatformFee: PolicyCharge;
   };
@@ -72,9 +75,19 @@ export function buildFinancialQuote(
   discountPaise: bigint,
   partnerCommission: AppliedFinancialPolicy,
   customerPlatformFee: AppliedFinancialPolicy,
+  discountFunding: "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" = "UNCLASSIFIED",
+  partnerFundingBps: number | null = null,
 ): FinancialQuote {
   const discount = discountPaise > slotAmountPaise ? slotAmountPaise : discountPaise;
   const net = slotAmountPaise - discount;
+  const funding = discount === 0n ? "NONE" : discountFunding;
+  const partnerFunded = funding === "PARTNER" ? discount
+    : funding === "PLATFORM" ? 0n
+      : funding === "SHARED" && Number.isInteger(partnerFundingBps)
+        ? roundBpsPaise(discount, partnerFundingBps!) : 0n;
+  const platformFunded = funding === "PLATFORM" || funding === "SHARED"
+    ? discount - partnerFunded : 0n;
+  const partnerNetBase = slotAmountPaise - partnerFunded;
   const platformFee = roundBpsPaise(net, customerPlatformFee.rateBps);
   return {
     schemaVersion: 2,
@@ -87,8 +100,11 @@ export function buildFinancialQuote(
     financial: {
       slotAmountPaise: jsonNumber(slotAmountPaise),
       netSlotAmountPaise: jsonNumber(net),
-      discountFunding: discount > 0n ? "UNCLASSIFIED" : "NONE",
-      partnerCommission: charge(partnerCommission, slotAmountPaise),
+      discountFunding: funding,
+      platformFundedDiscountPaise: jsonNumber(platformFunded),
+      partnerFundedDiscountPaise: jsonNumber(partnerFunded),
+      partnerNetBasePaise: jsonNumber(partnerNetBase),
+      partnerCommission: charge(partnerCommission, partnerNetBase),
       customerPlatformFee: charge(customerPlatformFee, net),
     },
   };
@@ -99,12 +115,13 @@ export class FinancialPolicyService {
   async resolveForVenue(
     tx: Prisma.TransactionClient,
     venueId: string,
+    partnerId: string,
     location: FinancialPolicyLocation | null,
     at = new Date(),
   ) {
     const [partnerCommission, customerPlatformFee] = await Promise.all([
-      this.resolve(tx, FinancialPolicyType.PARTNER_COMMISSION, venueId, location, at),
-      this.resolve(tx, FinancialPolicyType.CUSTOMER_PLATFORM_FEE, venueId, location, at),
+      this.resolve(tx, FinancialPolicyType.PARTNER_COMMISSION, venueId, partnerId, location, at),
+      this.resolve(tx, FinancialPolicyType.CUSTOMER_PLATFORM_FEE, venueId, partnerId, location, at),
     ]);
     return { partnerCommission, customerPlatformFee };
   }
@@ -113,6 +130,7 @@ export class FinancialPolicyService {
     tx: Prisma.TransactionClient,
     policyType: FinancialPolicyType,
     venueId: string,
+    partnerId: string,
     location: FinancialPolicyLocation | null,
     at: Date,
   ): Promise<AppliedFinancialPolicy> {
@@ -124,6 +142,7 @@ export class FinancialPolicyService {
     } satisfies Prisma.FinancialPolicyRevisionWhereInput;
     const targets = [
       { scope: FinancialPolicyScope.VENUE, venueId },
+      { scope: FinancialPolicyScope.PARTNER, partnerId },
       ...(location ? [{
         scope: FinancialPolicyScope.CITY,
         countryCode: normalizeLocationPart(location.countryCode),

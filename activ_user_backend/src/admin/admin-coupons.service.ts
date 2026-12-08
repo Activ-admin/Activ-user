@@ -31,6 +31,8 @@ export class AdminCouponsService {
           endsAt: true,
           maxRedemptions: true,
           perUserLimit: true,
+          discountFunding: true,
+          partnerFundingBps: true,
           _count: { select: { redemptions: true } },
         },
       }),
@@ -57,6 +59,8 @@ export class AdminCouponsService {
       endsAt: string;
       maxRedemptions?: number;
       perUserLimit?: number;
+      discountFunding: "PLATFORM" | "PARTNER" | "SHARED";
+      partnerFundingBps?: number;
     },
     actorId: string,
   ) {
@@ -74,6 +78,7 @@ export class AdminCouponsService {
       throw new BadRequestException("percentOff must be 1-100");
     if (input.amountOffPaise && input.amountOffPaise <= 0)
       throw new BadRequestException("amountOff must be positive");
+    this.validateFunding(input.discountFunding, input.partnerFundingBps);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const result = await tx.coupon.create({
@@ -87,6 +92,8 @@ export class AdminCouponsService {
           endsAt: new Date(input.endsAt),
           maxRedemptions: input.maxRedemptions,
           perUserLimit: input.perUserLimit ?? 1,
+          discountFunding: input.discountFunding,
+          partnerFundingBps: input.discountFunding === "SHARED" ? input.partnerFundingBps : null,
         },
       });
       await tx.auditEvent.create({
@@ -113,6 +120,11 @@ export class AdminCouponsService {
     });
     if (!existing) throw new NotFoundException("Coupon not found");
     const data = { ...input } as Record<string, unknown>;
+    const funding = (input.discountFunding ?? existing.discountFunding) as string;
+    const partnerFundingBps = input.partnerFundingBps === undefined
+      ? existing.partnerFundingBps : input.partnerFundingBps as number;
+    this.validateFunding(funding, partnerFundingBps ?? undefined);
+    data.partnerFundingBps = funding === "SHARED" ? partnerFundingBps : null;
     if (input.startsAt !== undefined)
       data.startsAt = new Date(input.startsAt as string);
     if (input.endsAt !== undefined)
@@ -165,5 +177,14 @@ export class AdminCouponsService {
       return result;
     });
     return updated;
+  }
+
+  private validateFunding(funding: string, partnerFundingBps?: number) {
+    if (!["PLATFORM", "PARTNER", "SHARED"].includes(funding))
+      throw new BadRequestException("Coupon discount funding must be explicitly approved");
+    if (funding === "SHARED" && (!Number.isInteger(partnerFundingBps) || partnerFundingBps! <= 0 || partnerFundingBps! >= 10_000))
+      throw new BadRequestException("Shared funding requires partnerFundingBps between 1 and 9999");
+    if (funding !== "SHARED" && partnerFundingBps !== undefined && partnerFundingBps !== null)
+      throw new BadRequestException("partnerFundingBps is only valid for shared funding");
   }
 }

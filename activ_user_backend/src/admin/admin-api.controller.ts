@@ -281,6 +281,16 @@ class CreateCouponDto {
   @IsInt()
   amountOffPaise?: number;
 
+  @IsIn(["PLATFORM", "PARTNER", "SHARED"])
+  discountFunding!: "PLATFORM" | "PARTNER" | "SHARED";
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(9999)
+  partnerFundingBps?: number;
+
   @IsString()
   startsAt!: string;
 
@@ -312,6 +322,17 @@ class UpdateCouponDto {
   @Type(() => Number)
   @IsInt()
   amountOffPaise?: number;
+
+  @IsOptional()
+  @IsIn(["PLATFORM", "PARTNER", "SHARED"])
+  discountFunding?: "PLATFORM" | "PARTNER" | "SHARED";
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(9999)
+  partnerFundingBps?: number;
 
   @IsOptional()
   @IsString()

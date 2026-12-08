@@ -277,13 +277,14 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const snapshot = this.readSnapshot(row.financial_snapshot);
     if (BigInt(snapshot.total) !== row.amount_paise)
       throw new Error("Booking snapshot and captured payment amount differ");
-    const net = BigInt(snapshot.financial.netSlotAmountPaise);
+    const partnerBase = BigInt(snapshot.financial.partnerNetBasePaise ?? snapshot.financial.netSlotAmountPaise);
+    const platformFunding = BigInt(snapshot.financial.platformFundedDiscountPaise ?? 0);
     const fee = BigInt(snapshot.financial.customerPlatformFee.amountPaise);
     const commission = BigInt(snapshot.financial.partnerCommission.amountPaise);
     const classificationResolved =
-      snapshot.financial.discountFunding === "NONE" && snapshot.tax === 0;
-    const entitlement = net >= commission ? net - commission : 0n;
-    const eligible = classificationResolved && net >= commission;
+      ["NONE", "PLATFORM", "PARTNER", "SHARED"].includes(snapshot.financial.discountFunding) && snapshot.tax === 0;
+    const entitlement = partnerBase >= commission ? partnerBase - commission : 0n;
+    const eligible = classificationResolved && partnerBase >= commission;
     const entryId = randomUUID();
     await tx.$executeRaw`
       INSERT INTO financial_journal_entries
@@ -300,9 +301,11 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const postings: Posting[] = [
       { account: "CUSTOMER_COLLECTION", amount: row.amount_paise },
       { account: "CUSTOMER_PLATFORM_FEE", amount: -fee },
-      { account: "PARTNER_GROSS", amount: -net },
+      { account: "PARTNER_GROSS", amount: -partnerBase },
     ];
-    if (commission > 0n && commission <= net)
+    if (platformFunding > 0n)
+      postings.push({ account: "PLATFORM_DISCOUNT_FUNDING", amount: platformFunding });
+    if (commission > 0n && commission <= partnerBase)
       postings.push(
         { account: "PARTNER_GROSS", amount: commission },
         { account: "PARTNER_COMMISSION", amount: -commission },
@@ -354,7 +357,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         ${row.booking_id}::uuid, ${row.payment_id}::uuid, ${row.refund_id}::uuid,
         ${row.venue_id}::uuid, ${row.partner_id}::uuid, ${row.currency ?? "INR"},
         ${event.occurred_at}, 'UNCLASSIFIED', 'UNCLASSIFIED', false,
-        'Refund allocation requires original entitlement reconciliation')
+        ${`Refund entitlement policy ${this.refundPolicy()} requires manual reconciliation`})
     `;
     await this.insertPostings(tx, entryId, row.currency ?? "INR", [
       { account: "CUSTOMER_COLLECTION", amount: -row.amount_paise },
@@ -502,12 +505,13 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       JOIN LATERAL (
         SELECT id, version FROM partner_bank_accounts
         WHERE partner_id = j.partner_id AND status = 'APPROVED'
-          AND beneficiary_approved_at IS NOT NULL
+          AND is_primary = true AND beneficiary_approved_at IS NOT NULL
         ORDER BY is_primary DESC, reviewed_at DESC NULLS LAST LIMIT 1
       ) bank ON true
-      LEFT JOIN settlement_allocations a ON a.journal_entry_id = j.id
+      LEFT JOIN settlement_allocations a ON a.journal_entry_id = j.id AND a.recovered_at IS NULL
       WHERE j.payout_eligible = true AND j.capture_at IS NOT NULL
         AND a.journal_entry_id IS NULL
+        AND partner_bank_payout_eligible(j.partner_id, bank.id, bank.version)
         AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.booking_id = j.booking_id
           AND r.status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'EXCEPTION_REVIEW'))
       ORDER BY j.capture_at LIMIT 500
@@ -538,7 +542,8 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         >(Prisma.sql`
         SELECT j.id FROM financial_journal_entries j
         WHERE j.id IN (${Prisma.join(allocations.map((item) => item.entry_id))})
-          AND NOT EXISTS (SELECT 1 FROM settlement_allocations a WHERE a.journal_entry_id = j.id)
+          AND NOT EXISTS (SELECT 1 FROM settlement_allocations a
+            WHERE a.journal_entry_id = j.id AND a.recovered_at IS NULL)
         FOR UPDATE`);
         const availableIds = new Set(stillAvailable.map((item) => item.id));
         const pending = allocations.filter((item) =>
@@ -595,7 +600,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             (id, batch_id, journal_entry_id, booking_id, venue_id, amount_paise)
           VALUES (${randomUUID()}::uuid, ${batchId}::uuid, ${allocation.entry_id}::uuid,
             ${allocation.booking_id}::uuid, ${allocation.venue_id}::uuid, ${allocation.amount_paise})
-          ON CONFLICT (journal_entry_id) DO NOTHING RETURNING id`;
+          ON CONFLICT (journal_entry_id) WHERE recovered_at IS NULL DO NOTHING RETURNING id`;
           if (!allocated[0]) continue;
           const ledgerId = randomUUID();
           const source = `settlement-allocation:${allocation.entry_id}`;
@@ -871,6 +876,30 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         'refund', id::text, jsonb_build_object('status', status, 'updatedAt', updated_at)
       FROM refunds WHERE status = 'PROCESSING' AND updated_at < now() - interval '15 minutes'
       ON CONFLICT (exception_key) DO NOTHING`;
+    await this.prisma.$executeRaw`
+      UPDATE settlement_batches batch SET status = 'HELD',
+        hold_reason = 'REFUND_AFTER_ALLOCATION', updated_at = now()
+      WHERE batch.status = 'READY' AND EXISTS (
+        SELECT 1 FROM settlement_allocations allocation
+        JOIN refunds refund ON refund.booking_id = allocation.booking_id
+        WHERE allocation.batch_id = batch.id
+          AND refund.status IN ('PENDING','PROCESSING','PROCESSED','EXCEPTION_REVIEW'))`;
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'refund-payout-phase:' || refund.id,
+        CASE WHEN batch.status = 'COMPLETED' THEN 'REFUND_AFTER_PAYOUT'
+          WHEN batch.status IN ('PROCESSING','UNKNOWN') THEN 'REFUND_DURING_PAYOUT'
+          ELSE 'REFUND_REQUIRES_ALLOCATION' END,
+        CASE WHEN batch.status IN ('PROCESSING','UNKNOWN','COMPLETED') THEN 'CRITICAL' ELSE 'WARNING' END,
+        'refund', refund.id::text,
+        jsonb_build_object('bookingId', refund.booking_id, 'amountPaise', refund.amount_paise::text,
+          'batchId', batch.id, 'batchStatus', batch.status, 'policy', ${this.refundPolicy()})
+      FROM refunds refund JOIN settlement_allocations allocation ON allocation.booking_id = refund.booking_id
+      JOIN settlement_batches batch ON batch.id = allocation.batch_id
+      WHERE refund.status IN ('PENDING','PROCESSING','PROCESSED','EXCEPTION_REVIEW')
+      ON CONFLICT (exception_key) DO UPDATE SET category = EXCLUDED.category,
+        severity = EXCLUDED.severity, details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
   }
 
   private async monitorEligibility(): Promise<void> {
@@ -901,15 +930,6 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         'worker_job', job_key, jsonb_build_object('leaseExpiresAt', lease_expires_at)
       FROM financial_worker_jobs WHERE status = 'PROCESSING' AND lease_expires_at < now()
       ON CONFLICT (exception_key) DO UPDATE SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
-    await this.prisma.$executeRaw`
-      INSERT INTO financial_exceptions
-        (id, exception_key, category, severity, entity_type, entity_id, details)
-      SELECT gen_random_uuid(), 'refund-after-payout:' || r.id, 'REFUND_AFTER_PAYOUT', 'CRITICAL',
-        'refund', r.id::text, jsonb_build_object('bookingId', r.booking_id, 'amountPaise', r.amount_paise::text)
-      FROM refunds r JOIN settlement_allocations a ON a.booking_id = r.booking_id
-      JOIN settlement_batches b ON b.id = a.batch_id
-      WHERE r.status = 'PROCESSED' AND b.status = 'COMPLETED'
-      ON CONFLICT (exception_key) DO NOTHING`;
   }
 
   private async heartbeat(starting: boolean): Promise<void> {
@@ -935,6 +955,8 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       tax?: number;
       financial?: {
         netSlotAmountPaise?: number;
+        partnerNetBasePaise?: number;
+        platformFundedDiscountPaise?: number;
         discountFunding?: string;
         customerPlatformFee?: { amountPaise?: number };
         partnerCommission?: { amountPaise?: number };
@@ -958,6 +980,8 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     return snapshot as Required<typeof snapshot> & {
       financial: {
         netSlotAmountPaise: number;
+        partnerNetBasePaise?: number;
+        platformFundedDiscountPaise?: number;
         discountFunding: string;
         customerPlatformFee: { amountPaise: number };
         partnerCommission: { amountPaise: number };
@@ -985,5 +1009,12 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     if (value !== "true" && value !== "false")
       throw new Error(`${key} must be true or false`);
     return value === "true";
+  }
+
+  private refundPolicy(): "MANUAL_REVIEW" {
+    const value = this.config.get<string>("REFUND_ENTITLEMENT_POLICY") ?? "MANUAL_REVIEW";
+    if (value !== "MANUAL_REVIEW")
+      throw new Error("Only the fail-closed MANUAL_REVIEW refund entitlement policy is approved");
+    return value;
   }
 }

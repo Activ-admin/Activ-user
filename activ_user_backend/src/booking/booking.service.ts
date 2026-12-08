@@ -420,7 +420,7 @@ export class BookingService {
         include: {
           facility: {
             include: {
-              venue: { include: { partnerProfile: { select: { city: true, state: true } } } },
+              venue: { include: { partnerProfile: { select: { id: true, city: true, state: true } } } },
             },
           },
         },
@@ -471,6 +471,7 @@ export class BookingService {
       const policies = await this.financialPolicies.resolveForVenue(
         tx,
         slot.facility.venue.id,
+        slot.facility.venue.partnerId,
         slot.facility.venue.partnerProfile?.state
           ? {
               countryCode: "IN",
@@ -1012,6 +1013,8 @@ export class BookingService {
       const base = attempt.slot.pricePaise * BigInt(attempt.quantity);
       let discount = 0n;
       let couponId: string | null = null;
+      let discountFunding: "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" = "UNCLASSIFIED";
+      let partnerFundingBps: number | null = null;
       if (code) {
         const coupon = await tx.coupon.findFirst({
           where: {
@@ -1032,6 +1035,8 @@ export class BookingService {
         )
           throw new BadRequestException("Coupon is not eligible");
         couponId = coupon.id;
+        discountFunding = coupon.discountFunding as typeof discountFunding;
+        partnerFundingBps = coupon.partnerFundingBps;
         discount = coupon.percentOff
           ? (base * BigInt(coupon.percentOff)) / 100n
           : base < (coupon.amountOffPaise ?? 0n)
@@ -1056,6 +1061,8 @@ export class BookingService {
         discount,
         frozen.financial.partnerCommission,
         frozen.financial.customerPlatformFee,
+        discountFunding,
+        partnerFundingBps,
       );
       const updated = await tx.bookingAttempt.update({
         where: { id: attempt.id },

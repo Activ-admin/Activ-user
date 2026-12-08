@@ -1,5 +1,6 @@
 import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
@@ -31,9 +32,18 @@ class _UserNameScreenState extends State<UserNameScreen> {
     super.dispose();
   }
 
+  static final RegExp _alphabetsOnlyRegex = RegExp(r'^[a-zA-Z]+$');
+  static final List<TextInputFormatter> _nameInputFormatters = [
+    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z]')),
+  ];
+
   void _onNameChanged() {
+    final first = _firstNameController.text.trim();
+    final last = _lastNameController.text.trim();
     setState(() {
-      _isButtonEnabled = _firstNameController.text.trim().isNotEmpty;
+      _isButtonEnabled =
+          _alphabetsOnlyRegex.hasMatch(first) &&
+          (last.isEmpty || _alphabetsOnlyRegex.hasMatch(last));
     });
   }
 
@@ -127,6 +137,8 @@ class _UserNameScreenState extends State<UserNameScreen> {
                           controller: _firstNameController,
                           hintText: 'First name',
                           labelText: 'First name*',
+                          keyboardType: TextInputType.name,
+                          inputFormatters: _nameInputFormatters,
                         ),
                         const SizedBox(height: 16),
 
@@ -135,6 +147,8 @@ class _UserNameScreenState extends State<UserNameScreen> {
                           controller: _lastNameController,
                           hintText: 'Last name',
                           labelText: 'Last name',
+                          keyboardType: TextInputType.name,
+                          inputFormatters: _nameInputFormatters,
                         ),
                         const SizedBox(height: 24),
 

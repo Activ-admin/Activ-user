@@ -1,0 +1,113 @@
+services:
+  - type: web
+    name: activ-user-api
+    runtime: node
+    rootDir: activ_user_backend
+    buildCommand: npm ci && npm run db:generate && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET_PREVIOUS
+        sync: false
+      - key: RAZORPAYX_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAYX_WEBHOOK_SECRET_PREVIOUS
+        sync: false
+      - key: RAZORPAYX_KEY_ID
+        sync: false
+      - key: RAZORPAYX_KEY_SECRET
+        sync: false
+      - key: RAZORPAYX_ACCOUNT_NUMBER
+        sync: false
+      - key: BANK_DATA_ENCRYPTION_KEY
+        sync: false
+      - key: BANK_DATA_ENCRYPTION_KEY_PREVIOUS
+        sync: false
+      - key: RAZORPAYX_MODE
+        value: TEST
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: SETTLEMENT_PROVIDER
+        value: DISABLED
+      - key: PAYOUT_AUTOMATION_ENABLED
+        value: "false"
+      - key: PAYOUT_KILL_SWITCH
+        value: "true"
+
+  - type: worker
+    name: activ-financial-worker
+    runtime: node
+    rootDir: activ_user_backend
+    buildCommand: npm ci && npm run db:generate && npm run build
+    startCommand: npm run start:worker
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: BANK_DATA_ENCRYPTION_KEY
+        sync: false
+      - key: BANK_DATA_ENCRYPTION_KEY_PREVIOUS
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAYX_KEY_ID
+        sync: false
+      - key: RAZORPAYX_KEY_SECRET
+        sync: false
+      - key: RAZORPAYX_ACCOUNT_NUMBER
+        sync: false
+      - key: RAZORPAYX_MODE
+        value: TEST
+      - key: PAYOUT_MODE
+        value: NEFT
+      - key: FINANCIAL_WORKER_ENABLED
+        value: "true"
+      - key: FINANCIAL_WORKER_CONCURRENCY
+        value: "5"
+      - key: FINANCIAL_TIMEZONE
+        value: Asia/Kolkata
+      - key: REFUND_ENTITLEMENT_POLICY
+        value: MANUAL_REVIEW
+      - key: SETTLEMENT_BATCH_MODE
+        value: DAILY
+      - key: SETTLEMENT_PROVIDER
+        value: DISABLED
+      - key: MINIMUM_PAYOUT_PAISE
+        value: "100"
+      - key: DAILY_PAYOUT_LIMIT_PAISE
+        value: "10000000"
+      - key: PAYOUT_FUNDING_RESERVE_PAISE
+        value: "0"
+      - key: PAYOUT_AUTOMATION_ENABLED
+        value: "false"
+      - key: PAYOUT_KILL_SWITCH
+        value: "true"
+      - key: PAYOUT_FAKE_PROVIDER_ENABLED
+        value: "false"

@@ -43,6 +43,16 @@ type RazorpayPaymentEntity = {
   currency?: string;
   created_at?: number;
 };
+type RazorpaySettlementRow = {
+  entity_id?: string;
+  type?: string;
+  amount?: number;
+  currency?: string;
+  settled?: boolean;
+  settled_at?: number;
+  settlement_id?: string;
+  settlement_utr?: string;
+};
 
 @Injectable()
 export class PaymentsService {
@@ -518,14 +528,9 @@ export class PaymentsService {
     eventId: string | undefined,
     rawBody: Buffer,
   ) {
-    const secret = this.config.get<string>("RAZORPAY_WEBHOOK_SECRET");
-    if (!signature || !secret)
-      throw new UnauthorizedException("Invalid webhook");
-    const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
-    if (
-      expected.length !== signature.length ||
-      !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
-    )
+    if (!this.verifyWebhookSignature(
+      signature, rawBody, "RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_WEBHOOK_SECRET_PREVIOUS",
+    ))
       throw new UnauthorizedException("Invalid webhook");
     if (!eventId) throw new BadRequestException("Missing webhook event id");
     let event: {
@@ -547,8 +552,9 @@ export class PaymentsService {
       throw new BadRequestException("Invalid webhook payload");
     }
     const entity = event.payload?.payment?.entity;
-    if (!entity?.order_id) return { received: true };
-    if (event.event !== "payment.captured" && event.event !== "payment.failed")
+    const settlementEvent = event.event === "settlement.processed";
+    if (!settlementEvent && !entity?.order_id) return { received: true };
+    if (!settlementEvent && event.event !== "payment.captured" && event.event !== "payment.failed")
       return { received: true };
 
     const payloadHash = createHash("sha256").update(rawBody).digest("hex");
@@ -592,14 +598,9 @@ export class PaymentsService {
     eventId: string | undefined,
     rawBody: Buffer,
   ) {
-    const secret = this.config.get<string>("RAZORPAYX_WEBHOOK_SECRET");
-    if (!signature || !secret)
-      throw new UnauthorizedException("Invalid RazorpayX webhook");
-    const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
-    if (
-      expected.length !== signature.length ||
-      !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
-    )
+    if (!this.verifyWebhookSignature(
+      signature, rawBody, "RAZORPAYX_WEBHOOK_SECRET", "RAZORPAYX_WEBHOOK_SECRET_PREVIOUS",
+    ))
       throw new UnauthorizedException("Invalid RazorpayX webhook");
     if (!eventId) throw new BadRequestException("Missing webhook event id");
     let event: {
@@ -771,6 +772,11 @@ export class PaymentsService {
     },
     eventId: string,
   ) {
+    if (event.event === "settlement.processed") {
+      await this.prisma.$executeRaw`UPDATE financial_worker_jobs
+        SET next_run_at = LEAST(next_run_at, now()) WHERE job_key = 'payment-reconciliation'`;
+      return;
+    }
     const entity = event.payload?.payment?.entity;
     if (!entity?.order_id) return;
     if (event.event === "payment.captured") {
@@ -884,6 +890,85 @@ export class PaymentsService {
         // Keep the payment pending; the next run or webhook can reconcile it.
       }
     }
+    await this.reconcileRazorpaySettlements();
+  }
+
+  private async reconcileRazorpaySettlements(): Promise<void> {
+    if (!this.razorpayKeyId || !this.razorpayKeySecret) return;
+    const lookback = Math.min(14, Math.max(1,
+      Number(this.config.get<string>("GATEWAY_SETTLEMENT_LOOKBACK_DAYS", "3")) || 3));
+    for (let daysAgo = 0; daysAgo < lookback; daysAgo += 1) {
+      const at = new Date(Date.now() + 330 * 60_000 - daysAgo * 86_400_000);
+      for (let skip = 0; ; skip += 1000) {
+        const query = new URLSearchParams({
+          year: String(at.getUTCFullYear()), month: String(at.getUTCMonth() + 1),
+          day: String(at.getUTCDate()), count: "1000", skip: String(skip),
+        });
+        const response = await fetch(
+          `https://api.razorpay.com/v1/settlements/recon/combined?${query}`,
+          { headers: { Authorization: `Basic ${Buffer.from(`${this.razorpayKeyId}:${this.razorpayKeySecret}`).toString("base64")}` },
+            signal: AbortSignal.timeout(15_000) },
+        );
+        if (!response.ok) throw new ServiceUnavailableException("Razorpay settlement reconciliation failed");
+        const body = await response.json() as { items?: RazorpaySettlementRow[] };
+        const items = body.items ?? [];
+        for (const row of items) await this.applyGatewaySettlement(row);
+        if (items.length < 1000) break;
+      }
+    }
+  }
+
+  private async applyGatewaySettlement(row: RazorpaySettlementRow): Promise<void> {
+    if (row.type !== "payment" || row.settled !== true || !row.entity_id ||
+      !row.settlement_id || !Number.isInteger(row.settled_at) || Number(row.settled_at) <= 0) return;
+    const payment = await this.prisma.payment.findFirst({
+      where: { provider: "razorpay", providerPaymentId: row.entity_id },
+      select: {
+        id: true,
+        amountPaise: true,
+        currency: true,
+        gatewaySettlementId: true,
+        gatewaySettlementUtr: true,
+        gatewaySettledAt: true,
+      },
+    });
+    if (!payment) return;
+    const settledAt = new Date(Number(row.settled_at) * 1000);
+    const conflicts =
+      row.amount !== Number(payment.amountPaise) ||
+      row.currency !== (payment.currency ?? "INR") ||
+      (payment.gatewaySettlementId && payment.gatewaySettlementId !== row.settlement_id) ||
+      (payment.gatewaySettledAt && payment.gatewaySettledAt.getTime() !== settledAt.getTime()) ||
+      (payment.gatewaySettlementUtr && row.settlement_utr &&
+        payment.gatewaySettlementUtr !== row.settlement_utr);
+    if (conflicts) {
+      await this.prisma.$executeRaw`INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+        VALUES (${randomUUID()}::uuid, ${`gateway-settlement:${payment.id}`},
+          'GATEWAY_SETTLEMENT_EVIDENCE_MISMATCH', 'CRITICAL', 'payment', ${payment.id},
+          ${JSON.stringify(row)}::jsonb) ON CONFLICT (exception_key) DO UPDATE
+          SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+      return;
+    }
+    await this.prisma.payment.update({ where: { id: payment.id }, data: {
+      gatewaySettledAt: settledAt,
+      gatewaySettlementId: row.settlement_id,
+      gatewaySettlementUtr: row.settlement_utr ?? payment.gatewaySettlementUtr,
+      gatewaySettlementEvidence: row as Prisma.InputJsonValue,
+    } });
+  }
+
+  private verifyWebhookSignature(
+    signature: string | undefined, rawBody: Buffer, currentKey: string, previousKey: string,
+  ): boolean {
+    if (!signature) return false;
+    return [this.config.get<string>(currentKey), this.config.get<string>(previousKey)]
+      .filter((secret): secret is string => Boolean(secret))
+      .some((secret) => {
+        const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+        return expected.length === signature.length &&
+          timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+      });
   }
 
   private async confirmInDemoMode(

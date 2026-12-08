@@ -167,4 +167,47 @@ describe("RazorpayX recovery", () => {
     await expect(service.hasFunding(501n)).resolves.toBe(false);
     await expect(service.hasFunding(500n)).resolves.toBe(true);
   });
+
+  it.each([
+    [false, "SETTLEMENT_ALLOCATION", "PAYOUT_FAILED"],
+    [true, "COMPLETED_PAYOUT", "PAYOUT_REVERSED"],
+  ] as const)(
+    "restores entitlement with an immutable compensating entry (reversed=%s)",
+    async (reversed, sourceAccount, eventType) => {
+      const { service } = serviceWith({ RAZORPAYX_MODE: "TEST" });
+      const tx = {
+        $queryRaw: jest.fn()
+          .mockResolvedValueOnce([{
+            id: "allocation", booking_id: "booking", venue_id: "venue",
+            amount_paise: 500n, partner_id: "partner", currency: "INR",
+          }])
+          .mockResolvedValueOnce(reversed ? [{ exists: true }] : [{ id: "entry" }])
+          .mockResolvedValueOnce([{ id: "entry" }]),
+        $executeRaw: jest.fn().mockResolvedValue(1),
+      };
+      if (!reversed) tx.$queryRaw.mockReset()
+        .mockResolvedValueOnce([{
+          id: "allocation", booking_id: "booking", venue_id: "venue",
+          amount_paise: 500n, partner_id: "partner", currency: "INR",
+        }])
+        .mockResolvedValueOnce([{ id: "entry" }]);
+      const postings = jest.spyOn(service, "insertPostings").mockResolvedValue(undefined);
+      await service.recoverBatchEntitlement(
+        tx, "attempt", "batch", eventType, reversed,
+      );
+      expect(postings).toHaveBeenCalledWith(tx, expect.any(String), "INR", [
+        { account: sourceAccount, amount: 500n },
+        { account: "PARTNER_ENTITLEMENT", amount: -500n },
+      ]);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not call RazorpayX when a crash retry no longer passes bank/KYC eligibility", async () => {
+    const { service, prisma } = serviceWith({ RAZORPAYX_MODE: "TEST" });
+    prisma.$queryRaw.mockResolvedValue([]);
+    const request = jest.spyOn(service, "request");
+    await service.submitAttempt({ id: "attempt", idempotencyKey: "stable-key" });
+    expect(request).not.toHaveBeenCalled();
+  });
 });

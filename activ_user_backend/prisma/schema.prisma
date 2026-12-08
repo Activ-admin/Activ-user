@@ -83,6 +83,7 @@ enum FinancialPolicyType {
 enum FinancialPolicyScope {
   GLOBAL
   CITY
+  PARTNER
   VENUE
 }
 
@@ -346,7 +347,9 @@ model PartnerBankAccount {
   partnerId                 String                   @map("partner_id") @db.Uuid
   accountHolderName         String                   @map("account_holder_name")
   bankName                  String                   @map("bank_name")
-  accountNumber             String                   @map("account_number")
+  accountNumber             String?                  @map("account_number")
+  accountNumberCiphertext   String?                  @map("account_number_ciphertext")
+  accountNumberLast4        String?                  @map("account_number_last4") @db.Char(4)
   ifscCode                  String                   @map("ifsc_code")
   upiId                     String?                  @map("upi_id")
   status                    PartnerBankAccountStatus @default(UNDER_REVIEW)
@@ -715,17 +718,19 @@ model BookingAttempt {
 }
 
 model Coupon {
-  id             String             @id @default(uuid()) @db.Uuid
-  code           String             @unique
-  status         CouponStatus       @default(ACTIVE)
-  percentOff     Int?               @map("percent_off")
-  amountOffPaise BigInt?            @map("amount_off_paise")
-  startsAt       DateTime           @map("starts_at")
-  endsAt         DateTime           @map("ends_at")
-  maxRedemptions Int?               @map("max_redemptions")
-  perUserLimit   Int                @default(1) @map("per_user_limit")
-  attempts       BookingAttempt[]
-  redemptions    CouponRedemption[]
+  id                String             @id @default(uuid()) @db.Uuid
+  code              String             @unique
+  status            CouponStatus       @default(ACTIVE)
+  percentOff        Int?               @map("percent_off")
+  amountOffPaise    BigInt?            @map("amount_off_paise")
+  startsAt          DateTime           @map("starts_at")
+  endsAt            DateTime           @map("ends_at")
+  maxRedemptions    Int?               @map("max_redemptions")
+  perUserLimit      Int                @default(1) @map("per_user_limit")
+  discountFunding   String             @default("UNCLASSIFIED") @map("discount_funding")
+  partnerFundingBps Int?               @map("partner_funding_bps")
+  attempts          BookingAttempt[]
+  redemptions       CouponRedemption[]
 
   @@index([status, startsAt, endsAt])
   @@map("coupons")
@@ -834,23 +839,26 @@ model PartnerCityCommission {
 }
 
 model Payment {
-  id                String              @id @default(uuid()) @db.Uuid
-  bookingId         String              @map("booking_id") @db.Uuid
-  provider          String
-  providerOrderId   String?             @map("provider_order_id")
-  providerPaymentId String?             @map("provider_payment_id")
-  providerEventId   String?             @unique @map("provider_event_id")
-  paymentIntentKey  String?             @unique @map("payment_intent_key")
-  currency          String?             @default("INR")
-  orderStatus       PaymentOrderStatus? @default(PENDING) @map("order_status")
-  status            PaymentStatus       @default(CREATED)
-  amountPaise       BigInt              @map("amount_paise")
-  capturedAt        DateTime?           @map("captured_at")
-  gatewaySettledAt  DateTime?           @map("gateway_settled_at")
-  createdAt         DateTime            @default(now()) @map("created_at")
-  updatedAt         DateTime            @updatedAt @map("updated_at")
-  booking           Booking             @relation(fields: [bookingId], references: [id])
-  refunds           Refund[]
+  id                        String              @id @default(uuid()) @db.Uuid
+  bookingId                 String              @map("booking_id") @db.Uuid
+  provider                  String
+  providerOrderId           String?             @map("provider_order_id")
+  providerPaymentId         String?             @map("provider_payment_id")
+  providerEventId           String?             @unique @map("provider_event_id")
+  paymentIntentKey          String?             @unique @map("payment_intent_key")
+  currency                  String?             @default("INR")
+  orderStatus               PaymentOrderStatus? @default(PENDING) @map("order_status")
+  status                    PaymentStatus       @default(CREATED)
+  amountPaise               BigInt              @map("amount_paise")
+  capturedAt                DateTime?           @map("captured_at")
+  gatewaySettledAt          DateTime?           @map("gateway_settled_at")
+  gatewaySettlementId       String?             @map("gateway_settlement_id")
+  gatewaySettlementUtr      String?             @map("gateway_settlement_utr")
+  gatewaySettlementEvidence Json?               @map("gateway_settlement_evidence")
+  createdAt                 DateTime            @default(now()) @map("created_at")
+  updatedAt                 DateTime            @updatedAt @map("updated_at")
+  booking                   Booking             @relation(fields: [bookingId], references: [id])
+  refunds                   Refund[]
 
   @@unique([provider, providerOrderId])
   @@index([status, updatedAt])
@@ -882,6 +890,7 @@ model FinancialPolicyRevision {
   stateCode     String?              @map("state_code")
   cityCode      String?              @map("city_code")
   venueId       String?              @map("venue_id") @db.Uuid
+  partnerId     String?              @map("partner_id") @db.Uuid
   rateBps       Int                  @map("rate_bps")
   version       Int
   effectiveFrom DateTime             @map("effective_from")
@@ -896,6 +905,7 @@ model FinancialPolicyRevision {
   @@index([policyType, scope, effectiveFrom, effectiveTo])
   @@index([countryCode, stateCode, cityCode, policyType, effectiveFrom])
   @@index([venueId, policyType, effectiveFrom])
+  @@index([partnerId, policyType, effectiveFrom])
   @@map("financial_policy_revisions")
 }
 
@@ -1165,7 +1175,10 @@ model VenueFinancialClosingEntry {
 model BankingHoliday {
   holidayDate DateTime @id @map("holiday_date") @db.Date
   name        String
+  reason      String
+  createdBy   String?  @map("created_by") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @map("updated_at")
 
   @@map("banking_holidays")
 }
@@ -1191,16 +1204,38 @@ model SettlementBatch {
 }
 
 model SettlementAllocation {
-  id             String   @id @db.Uuid
-  batchId        String   @map("batch_id") @db.Uuid
-  journalEntryId String   @unique @map("journal_entry_id") @db.Uuid
-  bookingId      String?  @map("booking_id") @db.Uuid
-  venueId        String   @map("venue_id") @db.Uuid
-  amountPaise    BigInt   @map("amount_paise")
-  createdAt      DateTime @default(now()) @map("created_at")
+  id                   String    @id @db.Uuid
+  batchId              String    @map("batch_id") @db.Uuid
+  journalEntryId       String    @map("journal_entry_id") @db.Uuid
+  bookingId            String?   @map("booking_id") @db.Uuid
+  venueId              String    @map("venue_id") @db.Uuid
+  amountPaise          BigInt    @map("amount_paise")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  recoveredAt          DateTime? @map("recovered_at")
+  recoveryReason       String?   @map("recovery_reason")
+  recoveredByAttemptId String?   @map("recovered_by_attempt_id") @db.Uuid
 
   @@index([batchId], map: "settlement_allocations_batch_idx")
   @@map("settlement_allocations")
+}
+
+model RazorpayXBeneficiary {
+  id                 String    @id @db.Uuid
+  bankAccountId      String    @map("bank_account_id") @db.Uuid
+  bankAccountVersion Int       @map("bank_account_version")
+  mode               String
+  contactId          String?   @map("contact_id")
+  fundAccountId      String?   @map("fund_account_id")
+  validationId       String?   @map("validation_id")
+  validationStatus   String?   @map("validation_status")
+  validationResult   Json?     @map("validation_result")
+  validatedAt        DateTime? @map("validated_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @default(now()) @map("updated_at")
+
+  @@unique([bankAccountId, bankAccountVersion, mode])
+  @@unique([mode, fundAccountId])
+  @@map("razorpayx_beneficiaries")
 }
 
 model PayoutAttempt {
