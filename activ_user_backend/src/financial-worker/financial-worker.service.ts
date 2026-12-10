@@ -54,6 +54,8 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly concurrency: number;
   private timer?: NodeJS.Timeout;
   private heartbeatTimer?: NodeJS.Timeout;
+  private polling?: Promise<void>;
+  private heartbeatInFlight?: Promise<void>;
   private active = 0;
   private stopping = false;
 
@@ -72,12 +74,13 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.heartbeat(true);
-    this.timer = setInterval(() => void this.tick(), 5_000);
-    this.heartbeatTimer = setInterval(() => void this.heartbeat(false), 15_000);
-    this.timer.unref();
-    this.heartbeatTimer.unref();
-    await this.tick();
+    await this.scheduleHeartbeat(true);
+    this.timer = setInterval(() => void this.scheduleTick(), 5_000);
+    this.heartbeatTimer = setInterval(
+      () => void this.scheduleHeartbeat(false),
+      15_000,
+    );
+    await this.scheduleTick();
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -85,22 +88,67 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     const deadline = Date.now() + 30_000;
-    while (this.active > 0 && Date.now() < deadline)
+    while ((this.active > 0 || this.polling) && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 50));
+    if (this.active > 0)
+      this.logger.warn(
+        `${this.active} financial job(s) still active after drain timeout; leases will expire for safe recovery`,
+      );
+  }
+
+  private scheduleTick(): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    if (this.polling) return this.polling;
+    const polling = this.tick()
+      .catch((error) =>
+        this.logger.error("Financial worker poll failed", error),
+      )
+      .finally(() => {
+        if (this.polling === polling) this.polling = undefined;
+      });
+    this.polling = polling;
+    return polling;
   }
 
   private async tick(): Promise<void> {
-    if (this.stopping) return;
-    while (this.active < this.concurrency) {
+    while (!this.stopping && this.active < this.concurrency) {
       const job = await this.claimJob().catch((error) => {
         this.logger.error("Unable to claim a financial job", error);
         return null;
       });
       if (!job) break;
+      if (this.stopping) {
+        await this.releaseUnstartedJob(job);
+        break;
+      }
       this.active += 1;
-      void this.run(job).finally(() => {
-        this.active -= 1;
-      });
+      void this.run(job)
+        .catch((error) =>
+          this.logger.error(
+            `Unable to persist completion of financial job ${job.job_key}`,
+            error,
+          ),
+        )
+        .finally(() => {
+          this.active -= 1;
+        });
+    }
+  }
+
+  private async releaseUnstartedJob(job: Job): Promise<void> {
+    try {
+      await this.prisma.$executeRaw`
+        UPDATE financial_worker_jobs SET status = 'READY',
+          attempt_count = GREATEST(0, attempt_count - 1),
+          lease_expires_at = NULL, claim_token = NULL, claimed_by = NULL
+        WHERE job_key = ${job.job_key} AND claim_token = ${job.claim_token}::uuid
+          AND claimed_by = ${this.workerId} AND status = 'PROCESSING'
+      `;
+    } catch (error) {
+      this.logger.error(
+        `Unable to release unstarted financial job ${job.job_key}; its lease will expire`,
+        error,
+      );
     }
   }
 
@@ -946,6 +994,17 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.error("Financial worker heartbeat failed", error);
     }
+  }
+
+  private scheduleHeartbeat(starting: boolean): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    if (this.heartbeatInFlight) return this.heartbeatInFlight;
+    const heartbeat = this.heartbeat(starting).finally(() => {
+      if (this.heartbeatInFlight === heartbeat)
+        this.heartbeatInFlight = undefined;
+    });
+    this.heartbeatInFlight = heartbeat;
+    return heartbeat;
   }
 
   private readSnapshot(value: unknown) {

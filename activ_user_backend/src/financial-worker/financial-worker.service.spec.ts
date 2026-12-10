@@ -2,8 +2,8 @@ import { FinancialWorkerService } from "./financial-worker.service";
 
 function serviceWith(config: Record<string, string>) {
   const prisma = {
-    $queryRaw: jest.fn(),
-    $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
   };
   const service = new FinancialWorkerService(
@@ -13,6 +13,131 @@ function serviceWith(config: Record<string, string>) {
   );
   return { service: service as any, prisma };
 }
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const job = (key: string) => ({
+  job_key: key,
+  interval_seconds: 30,
+  claim_token: "00000000-0000-4000-8000-000000000001",
+});
+
+describe("financial worker lifecycle", () => {
+  it("keeps its polling and heartbeat timers referenced while idle", async () => {
+    const { service } = serviceWith({});
+
+    await service.onModuleInit();
+
+    expect(service.timer.hasRef()).toBe(true);
+    expect(service.heartbeatTimer.hasRef()).toBe(true);
+    await service.onModuleDestroy();
+  });
+
+  it("coalesces overlapping polls and never exceeds configured concurrency", async () => {
+    const { service } = serviceWith({ FINANCIAL_WORKER_CONCURRENCY: "2" });
+    const firstClaim = deferred<ReturnType<typeof job> | null>();
+    const claim = jest
+      .spyOn(service, "claimJob")
+      .mockReturnValueOnce(firstClaim.promise)
+      .mockResolvedValueOnce(job("second"));
+    const running = deferred<void>();
+    jest.spyOn(service, "run").mockReturnValue(running.promise);
+
+    const firstPoll = service.scheduleTick();
+    const overlappingPoll = service.scheduleTick();
+    expect(overlappingPoll).toBe(firstPoll);
+    expect(claim).toHaveBeenCalledTimes(1);
+
+    firstClaim.resolve(job("first"));
+    await firstPoll;
+
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(service.active).toBe(2);
+    running.resolve();
+    await Promise.resolve();
+  });
+
+  it("releases a job claimed during shutdown without executing it", async () => {
+    const { service, prisma } = serviceWith({});
+    const pendingClaim = deferred<ReturnType<typeof job> | null>();
+    jest.spyOn(service, "claimJob").mockReturnValue(pendingClaim.promise);
+    const run = jest.spyOn(service, "run");
+
+    void service.scheduleTick();
+    const shutdown = service.onModuleDestroy();
+    pendingClaim.resolve(job("claimed-during-shutdown"));
+    await shutdown;
+
+    expect(run).not.toHaveBeenCalled();
+    expect(sqlText(prisma.$executeRaw)).toContain(
+      "attempt_count = GREATEST(0, attempt_count - 1)",
+    );
+  });
+
+  it("waits for active jobs to drain", async () => {
+    const { service } = serviceWith({});
+    service.active = 1;
+    const shutdown = service.onModuleDestroy();
+    let drained = false;
+    void shutdown.then(() => {
+      drained = true;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(drained).toBe(false);
+    service.active = 0;
+    await shutdown;
+    expect(drained).toBe(true);
+  });
+
+  it("leaves an over-time job leased for stale-lease recovery", async () => {
+    jest.useFakeTimers();
+    const { service, prisma } = serviceWith({});
+    const warn = jest.spyOn(service.logger, "warn").mockImplementation();
+    service.active = 1;
+
+    const shutdown = service.onModuleDestroy();
+    await jest.advanceTimersByTimeAsync(30_050);
+    await shutdown;
+
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("leases will expire"),
+    );
+    jest.useRealTimers();
+  });
+
+  it("contains heartbeat database failures", async () => {
+    const { service, prisma } = serviceWith({});
+    const error = jest.spyOn(service.logger, "error").mockImplementation();
+    prisma.$executeRaw.mockRejectedValueOnce(new Error("database unavailable"));
+
+    await expect(service.scheduleHeartbeat(false)).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      "Financial worker heartbeat failed",
+      expect.any(Error),
+    );
+  });
+
+  it("keeps only the secondary lease-renewal timer unreferenced", async () => {
+    const { service } = serviceWith({});
+    jest.spyOn(service, "handle").mockResolvedValue(undefined);
+    const intervals = jest.spyOn(global, "setInterval");
+
+    await service.run(job("lease-renewal"));
+
+    const renewal = intervals.mock.results[0]?.value as NodeJS.Timeout;
+    expect(renewal.hasRef()).toBe(false);
+    intervals.mockRestore();
+  });
+});
 
 function sqlText(mock: jest.Mock): string {
   return mock.mock.calls
