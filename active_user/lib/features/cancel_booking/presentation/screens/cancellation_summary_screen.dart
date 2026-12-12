@@ -9,6 +9,7 @@ import 'package:activ_user_app/shared/widgets/buttons/app_button.dart';
 import 'package:activ_user_app/shared/widgets/success_bottom_sheet.dart';
 import 'package:intl/intl.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class CancellationSummaryScreen extends StatelessWidget {
   const CancellationSummaryScreen({super.key});
 
@@ -24,8 +25,8 @@ class CancellationSummaryScreen extends StatelessWidget {
         : 0;
     final serviceFee = (paid - refund).clamp(0, paid).toInt();
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Refund Summary'),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -71,7 +72,7 @@ class CancellationSummaryScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   String _inr(dynamic paise) =>

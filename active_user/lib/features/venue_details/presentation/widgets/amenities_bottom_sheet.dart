@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 import 'package:activ_user_app/features/venue_details/data/models/venue_details_model.dart';
+import 'package:activ_user_app/features/venue_details/presentation/widgets/venue_amenity_item.dart';
 import 'package:activ_user_app/shared/widgets/app_draggable_bottom_sheet.dart';
 
 void showAmenitiesBottomSheet(
@@ -27,10 +28,10 @@ void showAmenitiesBottomSheet(
             padding: const EdgeInsets.symmetric(vertical: 16.0),
             child: Row(
               children: [
-                const Icon(
-                  Icons.check_circle_outline,
-                  color: AppColors.primary,
+                VenueAmenityIcon(
+                  amenity: amenity,
                   size: 24,
+                  color: AppColors.primary,
                 ),
                 const SizedBox(width: 16),
                 Expanded(

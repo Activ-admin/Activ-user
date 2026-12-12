@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/app_header.dart';
 import 'package:activ_user_app/core/widgets/fields/app_search_bar.dart';
 import '../widgets/location_list_item.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class AreaSearchScreen extends StatefulWidget {
   final String city;
   final List<String> areas;
@@ -32,8 +32,8 @@ class _AreaSearchScreenState extends State<AreaSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredAreas;
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppHeader(title: 'Pick an area in ${widget.city}'),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -60,6 +60,6 @@ class _AreaSearchScreenState extends State<AreaSearchScreen> {
                         Navigator.pop(context, area);
                       }));
                 })),
-          ])));
+          ]))));
   }
 }

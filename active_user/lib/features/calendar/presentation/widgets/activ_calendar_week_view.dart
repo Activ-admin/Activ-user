@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
@@ -25,10 +27,9 @@ class ActivCalendarWeekView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Generate 7 days
-    final days = List.generate(7, (index) => weekStart.add(Duration(days: index)));
+    final days =
+        List.generate(7, (index) => weekStart.add(Duration(days: index)));
 
-    // Group activities by date
     final Map<String, List<Map<String, dynamic>>> activitiesByDate = {};
     for (var act in activities) {
       final startsAt = DateTime.tryParse('${act['startsAt']}');
@@ -60,7 +61,6 @@ class ActivCalendarWeekView extends StatelessWidget {
                         fontSize: 12,
                       ),
                       const SizedBox(height: 8),
-                      // Small yellow dot
                       Container(
                         width: 4,
                         height: 4,
@@ -81,84 +81,92 @@ class ActivCalendarWeekView extends StatelessWidget {
       );
     }
 
+    int maxCount = 1;
+    for (final date in days) {
+      final dateKey = DateFormat('yyyy-MM-dd').format(date);
+      maxCount = math.max(maxCount, (activitiesByDate[dateKey] ?? []).length);
+    }
+    final timelineHeight = math.max(220.0, maxCount * 74.0 + 16.0);
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16.0),
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 12.0),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: days.map((date) {
+        children: days.asMap().entries.map((dayEntry) {
+          final dayIdx = dayEntry.key;
+          final date = dayEntry.value;
           final dateKey = DateFormat('yyyy-MM-dd').format(date);
           final dayActivities = activitiesByDate[dateKey] ?? [];
 
           return Expanded(
             child: Column(
               children: [
-                // Header (Date & Day)
                 AppText.medium(
                   DateFormat('dd').format(date),
                   color: AppColors.textPrimary,
-                  fontSize: 12,
+                  fontSize: 13,
                 ),
+                const SizedBox(height: 2),
                 AppText.small(
-                  DateFormat('E').format(date), // Sun, Mon, etc.
+                  DateFormat('E').format(date),
                   color: AppColors.grey99,
                   fontSize: 12,
                 ),
-                const SizedBox(height: 16),
-                
-                // Timeline
+                const SizedBox(height: 12),
                 SizedBox(
-                  height: 300, // Fixed height for timeline grid
+                  height: timelineHeight,
                   width: double.infinity,
                   child: Stack(
-                    clipBehavior: Clip.none,
                     children: [
-                      // Dashed line
-                      const Positioned.fill(
-                        child: CustomPaint(
-                          painter: _VerticalDashedLinePainter(),
+                      if (dayIdx < days.length - 1)
+                        const Positioned(
+                          top: 0,
+                          bottom: 0,
+                          right: 0,
+                          width: 1,
+                          child: CustomPaint(
+                            painter: _VerticalDashedLinePainter(),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                        child: Column(
+                          children: dayActivities.isEmpty
+                              ? [
+                                  _buildActivityTile(
+                                    label: 'Rest Day',
+                                    accentColor: AppColors.errorRed,
+                                    icon: const AppSvg(
+                                      AppAssets.calendarRestDay,
+                                      color: AppColors.errorRed,
+                                      height: 22,
+                                      width: 22,
+                                    ),
+                                  ),
+                                ]
+                              : dayActivities.map((act) {
+                                  final slot =
+                                      act['slot'] as Map<String, dynamic>? ??
+                                          {};
+                                  final facility =
+                                      slot['facility'] as Map<String, dynamic>? ??
+                                          {};
+                                  final sportName =
+                                      facility['name']?.toString() ??
+                                          'Activity';
+                                  final color = getSportColor(sportName);
+                                  final icon = getSportIcon(sportName, color);
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: _buildActivityTile(
+                                      label: sportName,
+                                      accentColor: color,
+                                      icon: icon,
+                                    ),
+                                  );
+                                }).toList(),
                         ),
                       ),
-                      
-                      // Activities
-                      if (dayActivities.isEmpty)
-                        // Rest Day
-                        Positioned(
-                          top: 20, // Arbitrary position for Rest Day
-                          left: 0,
-                          right: 0,
-                          child: Align(
-                            alignment: Alignment.center,
-                            child: _buildActivityIconAndText(
-                              'Rest Day', 
-                              AppColors.errorRed, 
-                              const AppSvg(AppAssets.calendarRestDay, color: AppColors.errorRed, height: 24, width: 24),
-                            ),
-                          ),
-                        )
-                      else
-                        ...dayActivities.asMap().entries.map((entry) {
-                          final idx = entry.key;
-                          final act = entry.value;
-                          final slot = act['slot'] as Map<String, dynamic>? ?? {};
-                          final facility = slot['facility'] as Map<String, dynamic>? ?? {};
-                          final sportName = facility['name']?.toString() ?? 'Activity';
-                          final color = getSportColor(sportName);
-                          final icon = getSportIcon(sportName, color);
-                          
-                          // Spread out the activities vertically
-                          final topOffset = 20.0 + (idx * 60.0);
-                          
-                          return Positioned(
-                            top: topOffset,
-                            left: 0,
-                            right: 0,
-                            child: Align(
-                              alignment: Alignment.center,
-                              child: _buildActivityIconAndText(sportName, color, icon),
-                            ),
-                          );
-                        }),
                     ],
                   ),
                 ),
@@ -170,26 +178,42 @@ class ActivCalendarWeekView extends StatelessWidget {
     );
   }
 
-  Widget _buildActivityIconAndText(String label, Color color, Widget icon) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: AppColors.background, // Match app background to mask the dashed line
-            borderRadius: BorderRadius.circular(16),
+  Widget _buildActivityTile({
+    required String label,
+    required Color accentColor,
+    required Widget icon,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            accentColor.withValues(alpha: 0.06),
+            accentColor.withValues(alpha: 0.18),
+          ],
+        ),
+        border: Border(
+          bottom: BorderSide(color: accentColor, width: 1.8),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(height: 22, width: 22, child: Center(child: icon)),
+          const SizedBox(height: 6),
+          AppText.medium(
+            label,
+            color: AppColors.white,
+            fontSize: 9,
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
           ),
-          child: Center(child: icon),
-        ),
-        const SizedBox(height: 4),
-        AppText.bold(
-          label,
-          color: color,
-          fontSize: 8,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -200,19 +224,18 @@ class _VerticalDashedLinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = AppColors.lightGreyBorder
+      ..color = AppColors.lightGreyBorder.withValues(alpha: 0.6)
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
 
     double startY = 0;
-    final startX = size.width / 2;
     const dashHeight = 4.0;
     const dashSpace = 4.0;
 
     while (startY < size.height) {
       canvas.drawLine(
-        Offset(startX, startY),
-        Offset(startX, startY + dashHeight),
+        Offset(0, startY),
+        Offset(0, startY + dashHeight),
         paint,
       );
       startY += dashHeight + dashSpace;

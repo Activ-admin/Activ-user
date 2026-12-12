@@ -19,6 +19,7 @@ import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:intl/intl.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class RescheduleBookingScreen extends StatefulWidget {
   final bool isCancelMode;
   final String? bookingId;
@@ -196,13 +197,13 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Scaffold(
-        backgroundColor: AppColors.background,
+      return AppBackground(child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppHeader(
           title: widget.isCancelMode ? 'Cancel My Booking' : 'Reschedule Booking',
         ),
         body: const Center(child: CircularProgressIndicator()),
-      );
+      ));
     }
 
     final booking = _booking;
@@ -212,8 +213,8 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     final slotTime =
         '${_formatTime(booking?['startsAt']?.toString())} - ${_formatTime(_slot['endsAt']?.toString())}';
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppHeader(
         title: widget.isCancelMode ? 'Cancel My Booking' : 'Reschedule Booking',
       ),
@@ -270,7 +271,7 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
                 ),
               ),
       ),
-    );
+    ));
   }
 
   Widget _buildBookingSummaryCard(

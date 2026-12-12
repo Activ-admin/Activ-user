@@ -1,5 +1,6 @@
 import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
+import 'package:activ_user_app/core/services/push_service.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -22,22 +23,13 @@ class _NotificationPermissionScreenState
       _isLoading = true;
     });
 
-    // Note: Firebase/push notifications are not configured for this demo build,
-    // so we do NOT show a fake OS permission dialog or a fake success. Instead we
-    // inform the user honestly and continue into the app.
-    await Future.delayed(const Duration(milliseconds: 600));
+    await PushService.instance.init();
+    await PushService.instance.sync();
 
     if (mounted) {
       setState(() {
         _isLoading = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Push notifications aren\'t available in this demo build yet.',
-          ),
-        ),
-      );
       _navigateToDashboard();
     }
   }

@@ -61,8 +61,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Edit Profile'),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -182,6 +182,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

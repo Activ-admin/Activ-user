@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/constants/app_assets.dart';
+import 'package:activ_user_app/core/constants/sport_icons.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/utils/profile_image_helper.dart';
@@ -91,61 +92,29 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
   }
 
   Color _getSportColor(String sportName) {
-    switch (sportName.toLowerCase()) {
-      case 'swimming':
-        return AppColors.skyBlue;
-      case 'badminton':
-        return AppColors.purpleColor;
-      case 'gym':
-      case 'yoga':
-        return AppColors.greenColorLight;
-      case 'football':
-      default:
-        return AppColors.primary;
+    final lower = sportName.toLowerCase();
+    if (lower.contains('swim')) return const Color(0xFF4C5BFF);
+    if (lower.contains('badminton') ||
+        lower.contains('tennis') ||
+        lower.contains('pickle')) {
+      return AppColors.purpleColor;
     }
+    if (lower.contains('football') || lower.contains('cricket')) {
+      return const Color(0xFFF59E0B);
+    }
+    if (lower.contains('gym') || lower.contains('yoga')) {
+      return AppColors.greenColorLight;
+    }
+    return AppColors.primary;
   }
 
   Widget _getSportIcon(String sportName, Color color) {
-    String assetPath;
-    switch (sportName.toLowerCase()) {
-      case 'swimming':
-        assetPath = AppAssets.calendarSwimming;
-        break;
-      case 'badminton':
-      case 'tennis':
-      case 'pickleball':
-      case 'table tennis':
-        assetPath = AppAssets.calendarBadminton;
-        break;
-      case 'gym':
-      case 'yoga':
-      case 'crossfit':
-      case 'zumba':
-      case 'dance':
-        assetPath = AppAssets.svgGym;
-        break;
-      case 'football':
-      case 'cricket':
-      case 'kabaddi':
-      case 'basketball':
-      case 'volleyball':
-      case 'hockey':
-      case 'boxing':
-        assetPath = AppAssets.calendarFootball;
-        break;
-      default:
-        return Container(
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(
-            color: AppColors.blackColor2,
-            shape: BoxShape.circle,
-            border: Border.all(color: color, width: 1.5),
-          ),
-          child: Icon(Icons.sports, color: color, size: 12),
-        );
-    }
-    return AppSvg(assetPath, color: color, height: 20, width: 20);
+    return AppSvg(
+      iconForActivityChip(sportName),
+      color: AppColors.primary,
+      height: 22,
+      width: 22,
+    );
   }
 
   int _calculateConsistencyLevel() {
@@ -210,8 +179,8 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
           starts.day == _selectedDate.day;
     }).cast<Map<String, dynamic>>().toList();
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(
           children: [
@@ -307,13 +276,11 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
                                 getSportIcon: _getSportIcon,
                                 onShare: _showShareBottomSheet,
                               )
-                            : (dayActivities.isEmpty && _activities.isEmpty)
-                                ? ActivCalendarEmptyState(onShare: _showShareBottomSheet)
-                                : ActivCalendarDayView(
-                                    activities: dayActivities,
-                                    getSportColor: _getSportColor,
-                                    getSportIcon: _getSportIcon,
-                                  ),
+                            : ActivCalendarDayView(
+                                activities: dayActivities,
+                                getSportColor: _getSportColor,
+                                getSportIcon: _getSportIcon,
+                              ),
                       ),
                       
                       const SizedBox(height: 16),
@@ -337,7 +304,7 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildToggleBtn(String label, bool isSelected) {

@@ -213,11 +213,11 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     final isCompleted = _ticketStatus == BookingTicketStatus.completed;
 
     if (_isLoading) {
-      return Scaffold(
-        backgroundColor: AppColors.background,
+      return AppBackground(child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: const AppHeader(title: 'Venue info'),
         body: const Center(child: CircularProgressIndicator()),
-      );
+      ));
     }
 
     final booking = _booking;
@@ -251,8 +251,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         paymentMap?['amountPaise'] ?? booking?['totalPaise'] ?? 0;
 
     if (_error != null && booking == null) {
-      return Scaffold(
-        backgroundColor: AppColors.background,
+      return AppBackground(child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppHeader(
           title: _isSuccess ? 'Transaction Successful' : 'Venue info',
         ),
@@ -269,11 +269,11 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             ),
           ),
         ),
-      );
+      ));
     }
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar:
           (_isSuccess
                   ? AppBar(
@@ -479,7 +479,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   String _venueAddress(

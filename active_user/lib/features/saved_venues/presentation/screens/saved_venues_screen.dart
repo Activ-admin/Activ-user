@@ -13,6 +13,7 @@ import 'package:activ_user_app/core/widgets/shimmer/app_shimmer.dart';
 import 'package:activ_user_app/core/widgets/shimmer/shimmer_box.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class SavedVenuesScreen extends ConsumerStatefulWidget {
   const SavedVenuesScreen({super.key});
 
@@ -68,11 +69,11 @@ class _SavedVenuesScreenState extends ConsumerState<SavedVenuesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Saved Venues'),
       body: SafeArea(child: _buildBody()),
-    );
+    ));
   }
 
   Widget _buildBody() {

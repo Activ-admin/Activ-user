@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
+import 'package:activ_user_app/shared/widgets/app_svg.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 import 'package:intl/intl.dart';
 import 'package:activ_user_app/shared/widgets/app_divider.dart';
@@ -20,16 +22,46 @@ class ActivCalendarDayView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (activities.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Center(
-          child: AppText.medium(
-            'No activities scheduled for this day.',
-            color: AppColors.grey99,
-            textAlign: TextAlign.center,
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+          decoration: BoxDecoration(
+            color: AppColors.blackColor2,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: AppColors.errorRed.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppSvg(
+                AppAssets.calendarRestDay,
+                color: AppColors.errorRed,
+                height: 32,
+                width: 32,
+              ),
+              const SizedBox(height: 10),
+              AppText.bold(
+                'Rest Day',
+                color: AppColors.errorRed,
+                fontSize: 18,
+              ),
+              const SizedBox(height: 4),
+              AppText.small(
+                'No activities scheduled for this day.',
+                color: AppColors.grey99,
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
       );
     }
+
+    final countLabel = activities.length == 1
+        ? '1 Activity Completed'
+        : '${activities.length} Activities Completed';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -37,7 +69,7 @@ class ActivCalendarDayView extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
           child: AppText.bold(
-            '${activities.length} Activities Completed',
+            countLabel,
             color: AppColors.textPrimary,
             fontSize: 16,
           ),
@@ -46,18 +78,19 @@ class ActivCalendarDayView extends StatelessWidget {
         ...activities.asMap().entries.map((entry) {
           final index = entry.key;
           final item = entry.value;
-          
+
           final slot = item['slot'] as Map<String, dynamic>? ?? {};
           final facility = slot['facility'] as Map<String, dynamic>? ?? {};
           final venue = facility['venue'] as Map<String, dynamic>? ?? {};
-          
+
           final sportName = facility['name']?.toString() ?? 'Activity';
           final venueName = venue['name']?.toString() ?? 'ACTIV Venue';
-          
+
           final startsAt = DateTime.tryParse('${item['startsAt']}')?.toLocal();
           final endsAt = DateTime.tryParse('${slot['endsAt']}')?.toLocal();
           final timeStr = startsAt != null && endsAt != null
-              ? '${DateFormat('h').format(startsAt)} - ${DateFormat('h a').format(endsAt)}'.toLowerCase()
+              ? '${DateFormat('h').format(startsAt)} - ${DateFormat('h a').format(endsAt)}'
+                  .toLowerCase()
               : '';
 
           final sportColor = getSportColor(sportName);
@@ -65,7 +98,10 @@ class ActivCalendarDayView extends StatelessWidget {
           return Column(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 12.0,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -89,7 +125,7 @@ class ActivCalendarDayView extends StatelessWidget {
                         ],
                       ),
                     ),
-                    AppText.medium(
+                    AppText.bold(
                       timeStr,
                       color: AppColors.textPrimary,
                       fontSize: 14,

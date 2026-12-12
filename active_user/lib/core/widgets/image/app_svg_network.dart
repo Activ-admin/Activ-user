@@ -18,6 +18,7 @@ class AppSvgNetwork extends StatefulWidget {
   final Color? color;
   final BoxFit fit;
   final String fallbackAsset;
+  final Widget? fallbackWidget;
 
   const AppSvgNetwork(
     this.url, {
@@ -27,6 +28,7 @@ class AppSvgNetwork extends StatefulWidget {
     this.color,
     this.fit = BoxFit.contain,
     this.fallbackAsset = 'assets/images/turf.jpg',
+    this.fallbackWidget,
   });
 
   @override
@@ -104,6 +106,9 @@ class _AppSvgNetworkState extends State<AppSvgNetwork> {
   }
 
   Widget _buildFallback() {
+    if (widget.fallbackWidget != null) {
+      return widget.fallbackWidget!;
+    }
     if (widget.fallbackAsset.toLowerCase().endsWith('.svg')) {
       return AppSvgAsset(
         widget.fallbackAsset,

@@ -629,8 +629,8 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
 
     return Stack(
       children: [
-        Scaffold(
-          backgroundColor: AppColors.background,
+        AppBackground(child: Scaffold(
+          backgroundColor: Colors.transparent,
           appBar: AppHeader(title: 'Review Booking'),
           body: Column(
             children: [
@@ -766,7 +766,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
               ),
             ],
           ),
-        ),
+        )),
         if (_showCelebration)
           Positioned.fill(
             child: IgnorePointer(

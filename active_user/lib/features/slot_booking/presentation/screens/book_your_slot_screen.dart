@@ -107,10 +107,10 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
           requiredPricePaise: requiredPricePaise,
         );
 
-    if (state.isLoading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    if (state.errorMessage != null) return Scaffold(appBar: const AppHeader(title: 'Book Your Slot'), body: Center(child: AppText(state.errorMessage!, color: Colors.redAccent, textAlign: TextAlign.center)));
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    if (state.isLoading) return AppBackground(child: const Scaffold(backgroundColor: Colors.transparent,body: Center(child: CircularProgressIndicator())));
+    if (state.errorMessage != null) return AppBackground(child: Scaffold(backgroundColor: Colors.transparent,appBar: const AppHeader(title: 'Book Your Slot'), body: Center(child: AppText(state.errorMessage!, color: Colors.redAccent, textAlign: TextAlign.center))));
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppHeader(
         title: widget.isRescheduling ? 'Select New Slot' : 'Book Your Slot',
       ),
@@ -322,7 +322,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
   String _currentCourtName(List<CourtModel> courts, String slotId) {

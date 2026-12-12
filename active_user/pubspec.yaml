@@ -90,6 +90,8 @@ flutter:
     - .env.development
     - .env.production
     - .env.example
+    - assets/BG color.svg
+    - assets/calendar_bottom.png
     - assets/images/
     - assets/images/login/
     - assets/images/impact/

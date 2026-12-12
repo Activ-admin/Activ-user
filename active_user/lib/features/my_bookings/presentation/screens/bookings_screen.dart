@@ -128,8 +128,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final isLoading = _loadingTabs.contains(_selectedTab);
     final error = _tabErrors[_selectedTab];
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'My Bookings'),
       body: SafeArea(
         child: Padding(
@@ -219,6 +219,6 @@ class _BookingsScreenState extends State<BookingsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

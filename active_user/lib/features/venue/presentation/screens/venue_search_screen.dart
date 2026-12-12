@@ -13,6 +13,7 @@ import 'package:activ_user_app/features/venue/presentation/widgets/venue_results
 import 'package:activ_user_app/features/venue/presentation/widgets/venue_search_header_delegate.dart';
 import 'package:activ_user_app/features/venue/presentation/widgets/sticky_filter_delegate.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class VenueSearchScreen extends StatefulWidget {
   final String? initialSport;
   final String? cityCode;
@@ -271,8 +272,8 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
     final selectedSportIconUrl =
         _sports[_selectedSportIndex]['iconUrl']?.toString() ?? '';
 
-    return Scaffold(
-      backgroundColor: AppColors.surface,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       bottomNavigationBar: _isBottomNavVisible
           ? CustomBottomNavBar(
               currentIndex: 0,
@@ -422,6 +423,6 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

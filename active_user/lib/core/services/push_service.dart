@@ -1,15 +1,24 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (_) {}
+}
+
 /// Wraps Firebase Cloud Messaging for the ACTIV user app.
 ///
-/// The ACTIV host owns the Firebase project and drops [google-services.json]
-/// into android/app before enabling push. Until then the service is a safe
-/// no-op so the app still builds and runs. When the file is present the token
-/// is registered with the backend `POST /devices` endpoint automatically.
+/// Registers the FCM token with the backend `POST /devices` endpoint
+/// whenever Firebase is configured (`google-services.json` / `GoogleService-Info.plist`).
 class PushService {
   PushService._();
 
@@ -17,6 +26,7 @@ class PushService {
 
   bool _enabled = false;
   String? _token;
+  StreamSubscription<String>? _tokenRefreshSub;
 
   bool get isEnabled => _enabled;
 
@@ -31,10 +41,16 @@ class PushService {
     if (!Platform.isAndroid && !Platform.isIOS) return;
 
     try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+
       await FirebaseMessaging.instance.requestPermission();
       _enabled = true;
 
-      FirebaseMessaging.instance.setForegroundNotificationPresentationOptions(
+      await FirebaseMessaging.instance
+          .setForegroundNotificationPresentationOptions(
         alert: true,
         badge: true,
         sound: true,
@@ -51,10 +67,22 @@ class PushService {
         if (message != null) _handleOpened(message);
       });
 
+      await _tokenRefreshSub?.cancel();
+      _tokenRefreshSub =
+          FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
+        _token = newToken;
+        try {
+          await ActivApiClient.instance.registerDevice(
+            platform: Platform.isIOS ? 'ios' : 'android',
+            token: newToken,
+          );
+        } catch (_) {}
+      });
+
       await _sync();
     } catch (_) {
-      // Firebase not configured (missing google-services.json) or the
-      // platform channel is unavailable on this test build.
+      // Firebase not configured (missing google-services.json / GoogleService-Info.plist)
+      // or platform channel unavailable on this test build.
       _enabled = false;
     }
   }

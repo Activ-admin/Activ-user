@@ -2,9 +2,11 @@ plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
-    // Firebase: applied only when google-services.json exists (added by the ACTIV host).
-    // TODO(AAS-709): enable push by uncommenting + dropping in google-services.json:
-    //   id("com.google.gms.google-services")
+    // Firebase: applied automatically when google-services.json is present for com.activ.user.
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {

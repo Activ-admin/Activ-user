@@ -55,7 +55,14 @@ export class PushNotificationService {
         message: {
           token: device.token,
           notification: { title: message.title, body: message.body },
-          android: { priority: "high" },
+          android: {
+            priority: "high",
+            notification: {
+              channel_id: "activ_notifications",
+              icon: "ic_notification",
+              color: "#DAFF50",
+            },
+          },
         },
       }),
       signal: AbortSignal.timeout(10_000),

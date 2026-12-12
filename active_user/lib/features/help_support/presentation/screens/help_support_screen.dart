@@ -8,6 +8,7 @@ import 'package:activ_user_app/shared/widgets/inputs/app_input_field.dart';
 import 'package:activ_user_app/shared/widgets/custom_button.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class HelpSupportScreen extends StatefulWidget {
   const HelpSupportScreen({super.key});
 
@@ -38,8 +39,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
       return _buildSuccessScreen(context);
     }
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Help & Support'),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -112,7 +113,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Future<void> _submitSupportMessage() async {
@@ -152,8 +153,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
   }
 
   Widget _buildSuccessScreen(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24.0),
@@ -195,6 +196,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

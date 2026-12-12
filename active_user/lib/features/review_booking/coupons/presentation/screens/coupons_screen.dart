@@ -96,8 +96,8 @@ class _CouponsScreenState extends State<CouponsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: AppColors.background,
+  Widget build(BuildContext context) => AppBackground(child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppHeader(title: 'Coupons & Offers'),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -140,5 +140,5 @@ class _CouponsScreenState extends State<CouponsScreen> {
                           ),
                         ],
                       ),
-      );
+      ));
 }

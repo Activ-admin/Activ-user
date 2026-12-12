@@ -72,10 +72,47 @@ export class MediaService {
     return this.publicUrl(`icons/${key}.svg`);
   }
 
+  private static readonly AMENITY_ALIASES: Record<string, string> = {
+    'free-parking': 'parking',
+    'car-parking': 'parking',
+    'bike-parking': 'parking',
+    'parking-available': 'parking',
+    'first-aid-kit': 'first-aid',
+    'medical-kit': 'first-aid',
+    'locker-room': 'lockers',
+    'locker-rooms': 'lockers',
+    'locker': 'lockers',
+    'lounge-room': 'seating-lounge',
+    'lounge': 'seating-lounge',
+    'waiting-area': 'seating-lounge',
+    'seating-area': 'seating-lounge',
+    'changing-rooms': 'changing-room',
+    'washrooms': 'washroom',
+    'restroom': 'washroom',
+    'restrooms': 'washroom',
+    'toilet': 'washroom',
+    'toilets': 'washroom',
+    'shower': 'showers',
+    'floodlight': 'floodlights',
+    'lighting': 'floodlights',
+    'equipment-rental': 'equipment',
+    'upi': 'payment',
+    'upi-payment': 'payment',
+    'online-payment': 'payment',
+    'wi-fi': 'wifi',
+    'free-wifi': 'wifi',
+    'ac': 'air-conditioned',
+    'air-conditioning': 'air-conditioned',
+    'water': 'drinking-water',
+  };
+
   /** Public URL for an amenity icon derived from its display name, e.g. 'Floodlights' -> /api/v1/media/amenities/floodlights.svg. */
   amenityIconUrl(name: string | null | undefined): string | null {
-    const key = this.slugify(name);
-    return key ? this.publicUrl(`amenities/${key}.svg`) : null;
+    const slug = this.slugify(name);
+    if (!slug) return null;
+    const key = MediaService.AMENITY_ALIASES[slug] ?? slug;
+    const relative = `amenities/${key}.svg`;
+    return existsSync(join(this.root, relative)) ? this.publicUrl(relative) : null;
   }
 
   private slugify(value: string | null | undefined): string {

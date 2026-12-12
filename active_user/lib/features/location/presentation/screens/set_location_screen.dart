@@ -220,8 +220,8 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Set Location'),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16.0, 32.0, 16.0, 32.0),
@@ -319,6 +319,6 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }

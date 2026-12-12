@@ -350,19 +350,19 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return AppBackground(child: const Scaffold(backgroundColor: Colors.transparent,body: Center(child: CircularProgressIndicator())));
     }
     if (_error != null || _venueDetails == null) {
-      return Scaffold(
+      return AppBackground(child: Scaffold(backgroundColor: Colors.transparent,
         appBar: const AppHeader(title: 'Venue Details'),
         body: Center(child: Text('Unable to load this venue.')),
-      );
+      ));
     }
     final venue = _venueDetails!;
     final canBookVenue =
         venue.activities.isNotEmpty || venue.facilities.isNotEmpty;
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppHeader(
         title: 'Venue Details',
         trailing: Row(
@@ -473,7 +473,7 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
               }
             : null,
       ),
-    );
+    ));
   }
 }
 

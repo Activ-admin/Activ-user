@@ -76,14 +76,20 @@ class AppAssets {
   static const String swimming = 'assets/Icons/png/Swimming.png';
 
   // --- Compact Activity Chip Icons ---
+  static const String chipAdventureSports =
+      'assets/Icons/svg/activity_chip/adventure sports.svg';
   static const String chipArchery =
       'assets/Icons/svg/activity_chip/Archery.svg';
   static const String chipBadminton =
       'assets/Icons/svg/activity_chip/badminton.svg';
   static const String chipBasketball =
       'assets/Icons/svg/activity_chip/Basketball.svg';
+  static const String chipBouldering =
+      'assets/Icons/svg/activity_chip/Bouldering.svg';
   static const String chipBowling =
       'assets/Icons/svg/activity_chip/Bowling.svg';
+  static const String chipBoxing =
+      'assets/Icons/svg/activity_chip/Boxing.svg';
   static const String chipClimbing =
       'assets/Icons/svg/activity_chip/Rock climbing.svg';
   static const String chipCricket =
@@ -91,20 +97,43 @@ class AppAssets {
   static const String chipCrossfit =
       'assets/Icons/svg/activity_chip/Crossfit.svg';
   static const String chipDance = 'assets/Icons/svg/activity_chip/Dance.svg';
+  static const String chipEquestrian =
+      'assets/Icons/svg/activity_chip/Equestrian.svg';
   static const String chipFootball =
       'assets/Icons/svg/activity_chip/Football.svg';
+  static const String chipFrisbee =
+      'assets/Icons/svg/activity_chip/Frisbee.svg';
   static const String chipGym = 'assets/Icons/svg/activity_chip/GYM.svg';
+  static const String chipHiit = 'assets/Icons/svg/activity_chip/Hiit.svg';
+  static const String chipHockey =
+      'assets/Icons/svg/activity_chip/Hockey.svg';
+  static const String chipMartialArts =
+      'assets/Icons/svg/activity_chip/marshal art.svg';
+  static const String chipMma = 'assets/Icons/svg/activity_chip/MMA.svg';
+  static const String chipOther = 'assets/Icons/svg/activity_chip/Other.svg';
+  static const String chipPadel = 'assets/Icons/svg/activity_chip/Padel.svg';
+  static const String chipPaintball =
+      'assets/Icons/svg/activity_chip/paintball.svg';
   static const String chipPickleball =
       'assets/Icons/svg/activity_chip/Pickleball.svg';
+  static const String chipPilates =
+      'assets/Icons/svg/activity_chip/Pilates.svg';
   static const String chipPool = 'assets/Icons/svg/activity_chip/Pool.svg';
   static const String chipShooting =
       'assets/Icons/svg/activity_chip/Shooting.svg';
-  static const String chipSwimming =
-      'assets/Icons/svg/activity_chip/Swimming.svg';
+  static const String chipSkating =
+      'assets/Icons/svg/activity_chip/Skating.svg';
+  static const String chipSquash =
+      'assets/Icons/svg/activity_chip/Squash.svg';
+  static const String chipSwimming = 'assets/Icons/png/Swimming.png';
   static const String chipTableTennis =
       'assets/Icons/svg/activity_chip/Table tennis.svg';
   static const String chipTennis =
       'assets/Icons/svg/activity_chip/Tennis.svg';
+  static const String chipTeqball =
+      'assets/Icons/svg/activity_chip/Teqball.svg';
+  static const String chipTrampoline =
+      'assets/Icons/svg/activity_chip/Trampoline.svg';
   static const String chipVolleyball =
       'assets/Icons/svg/activity_chip/Volleyball.svg';
   static const String chipYoga = 'assets/Icons/svg/activity_chip/Yoga.svg';
@@ -300,7 +329,8 @@ class AppAssets {
   static const String success = 'assets/Icons/svg/Success.svg';
   static const String deleteIcon = 'assets/Icons/svg/Delete.svg';
   static const String error = 'assets/Icons/svg/Error.svg';
-  static const String bgColor = 'assets/Icons/svg/bg_color.svg';
+  static const String bgColor = 'assets/BG color.svg';
+  static const String calendarBottom = 'assets/calendar_bottom.png';
 
   // --- Profile Menu Aliases ---
   static const String savedIcon = savedVenue;

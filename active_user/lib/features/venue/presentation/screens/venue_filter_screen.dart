@@ -8,6 +8,7 @@ import 'package:activ_user_app/features/venue/presentation/widgets/filters/optio
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 import 'package:activ_user_app/shared/widgets/app_header.dart';
 
+import 'package:activ_user_app/shared/widgets/app_background.dart';
 class VenueFilterScreen extends StatefulWidget {
   const VenueFilterScreen({super.key});
 
@@ -60,8 +61,8 @@ class _VenueFilterScreenState extends State<VenueFilterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Discover Venue'),
       body: SafeArea(
         child: Column(
@@ -148,6 +149,6 @@ class _VenueFilterScreenState extends State<VenueFilterScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }

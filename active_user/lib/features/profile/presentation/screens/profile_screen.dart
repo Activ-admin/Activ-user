@@ -112,8 +112,8 @@ Future<void> _loadProfile() async {
     final String userPhone = _profile?['phoneE164'] as String? ?? '';
     const String appVersion = 'Version 1.0.1';
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: const AppHeader(title: 'Profile'),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -206,7 +206,7 @@ Future<void> _loadProfile() async {
           ),
         ),
       ),
-    );
+    ));
   }
 
   void _showLogoutBottomSheet(BuildContext context) {

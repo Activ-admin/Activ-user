@@ -102,8 +102,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
         final hasUnread = state.notifications.any((e) => !e.isRead);
 
-        return Scaffold(
-          backgroundColor: const Color(0xFF121212),
+        return AppBackground(child: Scaffold(
+          backgroundColor: Colors.transparent,
           appBar: const AppHeader(
             title: 'Notifications',
           ),
@@ -137,7 +137,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
               onNotificationDelete: (id) => _controller.deleteNotification(id),
             );
           }),
-        );
+        ));
       },
     );
   }

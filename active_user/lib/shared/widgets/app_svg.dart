@@ -19,6 +19,15 @@ class AppSvg extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!assetPath.toLowerCase().endsWith('.svg')) {
+      return Image.asset(
+        assetPath,
+        width: width,
+        height: height,
+        color: color,
+        fit: fit,
+      );
+    }
     return SvgPicture.asset(
       assetPath,
       width: width,
@@ -26,6 +35,7 @@ class AppSvg extends StatelessWidget {
       colorFilter: color != null
           ? ColorFilter.mode(color!, BlendMode.srcIn)
           : null,
-      fit: fit);
+      fit: fit,
+    );
   }
 }

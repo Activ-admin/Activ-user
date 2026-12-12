@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
-import 'package:activ_user_app/core/constants/app_assets.dart';
-import 'package:activ_user_app/shared/widgets/app_svg.dart';
 
 class AppBackground extends StatelessWidget {
   final Widget child;
@@ -15,22 +13,31 @@ class AppBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
     return Container(
       color: AppColors.background,
       child: Stack(
         children: [
-          // Background Gradient Glow from SVG
+          // Top radial glow matching assets/BG color.svg (#DAFF50 blurred at top center)
           if (showGradient)
             Positioned(
               top: 0,
               left: 0,
               right: 0,
-              child: SizedBox(
-                width: size.width,
-                child: const AppSvg(
-                  AppAssets.bgColor,
-                  fit: BoxFit.cover,
+              height: 288,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -1.15),
+                      radius: 1.15,
+                      colors: [
+                        AppColors.primary.withValues(alpha: 0.24),
+                        AppColors.primary.withValues(alpha: 0.10),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+                  ),
                 ),
               ),
             ),

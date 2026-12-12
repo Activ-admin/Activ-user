@@ -10,8 +10,8 @@ class OutOfBoundsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
+    return AppBackground(child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24.0),
@@ -80,6 +80,6 @@ class OutOfBoundsScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }

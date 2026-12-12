@@ -63,8 +63,8 @@ class _ApplyCouponsScreenState extends State<ApplyCouponsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: AppColors.background, appBar: AppHeader(title: 'Apply Coupons'),
+  Widget build(BuildContext context) => AppBackground(child: Scaffold(
+    backgroundColor: Colors.transparent, appBar: AppHeader(title: 'Apply Coupons'),
     body: _loading ? const Center(child: CircularProgressIndicator()) : _error != null
       ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -79,5 +79,5 @@ class _ApplyCouponsScreenState extends State<ApplyCouponsScreen> {
         const SubSectionHeader(title: 'Best Offers For You'), const SizedBox(height: 14),
         ..._coupons.map((coupon) => CouponCard(coupon: coupon, onApply: () => _apply(coupon), onInfoTap: () => showAppBottomSheet(context: context, title: 'Offer details', child: CouponDetailsBottomSheet(coupon: coupon, onApply: () => _apply(coupon))))),
       ]),
-  );
+  ));
 }
