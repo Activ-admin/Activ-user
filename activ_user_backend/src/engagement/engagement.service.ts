@@ -5,7 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { BookingStatus, Prisma, PublishStatus, ReviewStatus } from "@prisma/client";
+import {
+  BookingStatus,
+  Prisma,
+  PublishStatus,
+  ReviewStatus,
+} from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
 import { timePerfStage, timeSyncPerfStage } from "../common/perf-timing";
 
@@ -16,7 +21,13 @@ export class EngagementService {
   async getSavedVenues(userId: string) {
     const rows = await timePerfStage("engagement.savedVenues.db", () =>
       this.prisma.savedVenue.findMany({
-        where: { userId, venue: { status: PublishStatus.PUBLISHED } },
+        where: {
+          userId,
+          venue: {
+            status: PublishStatus.PUBLISHED,
+            bookingAccept: true,
+          },
+        },
         orderBy: { createdAt: "desc" },
         select: {
           createdAt: true,
@@ -97,7 +108,11 @@ export class EngagementService {
 
   async saveVenue(userId: string, venueId: string) {
     const venue = await this.prisma.venue.findFirst({
-      where: { id: venueId, status: PublishStatus.PUBLISHED },
+      where: {
+        id: venueId,
+        status: PublishStatus.PUBLISHED,
+        bookingAccept: true,
+      },
       select: { id: true },
     });
     if (!venue) throw new NotFoundException("Venue not found");

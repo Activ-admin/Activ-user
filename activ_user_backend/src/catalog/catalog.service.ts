@@ -191,6 +191,7 @@ export class CatalogService {
     const radiusKm = parseRadiusKm(filters.radiusKm);
     const where = {
       status: PublishStatus.PUBLISHED,
+      bookingAccept: true,
       ...(filters.cityCode ? { cityCode: filters.cityCode } : {}),
       ...(filters.activityId
         ? {
@@ -615,6 +616,7 @@ export class CatalogService {
       this.prisma.venue.findMany({
         where: {
           status: PublishStatus.PUBLISHED,
+          bookingAccept: true,
           ...(filters.cityCode ? { cityCode: filters.cityCode } : {}),
           activities: {
             some: {
@@ -698,7 +700,7 @@ export class CatalogService {
   async getOperatingCities() {
     const venues = await timePerfStage("catalog.operatingCities.db", () =>
       this.prisma.venue.findMany({
-        where: { status: PublishStatus.PUBLISHED },
+        where: { status: PublishStatus.PUBLISHED, bookingAccept: true },
         orderBy: { cityCode: "asc" },
         select: {
           cityCode: true,
@@ -1092,7 +1094,11 @@ export class CatalogService {
     ] = await timePerfStage("catalog.venue.db", () =>
       Promise.all([
         this.prisma.venue.findFirst({
-          where: { id: venueId, status: PublishStatus.PUBLISHED },
+          where: {
+            id: venueId,
+            status: PublishStatus.PUBLISHED,
+            bookingAccept: true,
+          },
           select: {
             id: true,
             name: true,

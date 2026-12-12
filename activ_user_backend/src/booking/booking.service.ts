@@ -115,7 +115,10 @@ export class BookingService {
             status: "AVAILABLE",
             startsAt: { gte: day, lt: nextDay },
             ...(facilityId ? { facilityId } : {}),
-            facility: { venueId, venue: { status: "PUBLISHED" } },
+            facility: {
+              venueId,
+              venue: { status: "PUBLISHED", bookingAccept: true },
+            },
           },
           orderBy: { startsAt: "asc" },
           select: {
@@ -420,12 +423,24 @@ export class BookingService {
         include: {
           facility: {
             include: {
-              venue: { include: { partnerProfile: { select: { id: true, city: true, state: true } } } },
+              venue: {
+                include: {
+                  partnerProfile: {
+                    select: { id: true, city: true, state: true },
+                  },
+                },
+              },
             },
           },
         },
       });
-      if (!slot || slot.status !== "AVAILABLE" || slot.startsAt <= new Date())
+      if (
+        !slot ||
+        slot.status !== "AVAILABLE" ||
+        slot.startsAt <= new Date() ||
+        slot.facility.venue.status !== "PUBLISHED" ||
+        !slot.facility.venue.bookingAccept
+      )
         throw new BadRequestException("Slot is not bookable");
       const active = await tx.bookingAttempt.aggregate({
         where: {
@@ -1013,7 +1028,8 @@ export class BookingService {
       const base = attempt.slot.pricePaise * BigInt(attempt.quantity);
       let discount = 0n;
       let couponId: string | null = null;
-      let discountFunding: "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" = "UNCLASSIFIED";
+      let discountFunding: "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" =
+        "UNCLASSIFIED";
       let partnerFundingBps: number | null = null;
       if (code) {
         const coupon = await tx.coupon.findFirst({
@@ -1077,7 +1093,9 @@ export class BookingService {
     try {
       const expired = await this.prisma.bookingAttempt.findMany({
         where: {
-          status: { in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING] },
+          status: {
+            in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+          },
           expiresAt: { lte: new Date() },
         },
         select: { id: true },

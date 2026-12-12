@@ -1,6 +1,28 @@
 import { BookingService } from "./booking.service";
 
 describe("BookingService", () => {
+  it("queries availability only for a published live venue", async () => {
+    const prisma = {
+      slot: { findMany: jest.fn().mockResolvedValue([]) },
+      bookingAttempt: { groupBy: jest.fn().mockResolvedValue([]) },
+      partnerWalkInReservation: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const service = new BookingService(prisma as never);
+
+    await service.getVenueAvailability("venue", "2030-01-01");
+
+    expect(prisma.slot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          facility: {
+            venueId: "venue",
+            venue: { status: "PUBLISHED", bookingAccept: true },
+          },
+        }),
+      }),
+    );
+  });
+
   it("returns the stored booking reference through the publicCode compatibility field", async () => {
     const prisma = {
       booking: {
@@ -126,13 +148,21 @@ describe("BookingService", () => {
               id: "venue",
               partnerId: "partner",
               cityCode: "venue-city-code",
-              partnerProfile: { city: "Partner Display City", state: "Venue State" },
+              status: "PUBLISHED",
+              bookingAccept: true,
+              partnerProfile: {
+                city: "Partner Display City",
+                state: "Venue State",
+              },
             },
           },
         }),
       },
       partnerVenueService: {
-        findFirst: jest.fn().mockResolvedValue({ onboardingData: { numberOfCourt: 1 }, answers: [] }),
+        findFirst: jest.fn().mockResolvedValue({
+          onboardingData: { numberOfCourt: 1 },
+          answers: [],
+        }),
       },
       partnerWalkInReservation: { count: jest.fn().mockResolvedValue(0) },
     };
@@ -142,21 +172,22 @@ describe("BookingService", () => {
 
     await service.createAttempt("user", "attempt-key", "slot", 1);
 
-    expect(resolveForVenue).toHaveBeenCalledWith(
-      tx,
-      "venue",
-      "partner",
-      { countryCode: "IN", stateCode: "Venue State", cityCode: "venue-city-code" },
-    );
-    expect(tx.bookingAttempt.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({
-        quoteSnapshot: expect.objectContaining({
-          financial: expect.objectContaining({
-            partnerCommission: expect.objectContaining({ rateBps: 500 }),
-            customerPlatformFee: expect.objectContaining({ rateBps: 250 }),
+    expect(resolveForVenue).toHaveBeenCalledWith(tx, "venue", "partner", {
+      countryCode: "IN",
+      stateCode: "Venue State",
+      cityCode: "venue-city-code",
+    });
+    expect(tx.bookingAttempt.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          quoteSnapshot: expect.objectContaining({
+            financial: expect.objectContaining({
+              partnerCommission: expect.objectContaining({ rateBps: 500 }),
+              customerPlatformFee: expect.objectContaining({ rateBps: 250 }),
+            }),
           }),
         }),
       }),
-    }));
+    );
   });
 });
