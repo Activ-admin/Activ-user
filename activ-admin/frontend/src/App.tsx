@@ -92,9 +92,11 @@ const Sidebar = () => {
         <NavLink to="/bookings" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Calendar size={20} /> Bookings
         </NavLink>
+        {/*
         <NavLink to="/venues" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <MapPin size={20} /> Venues
         </NavLink>
+        */}
         <NavLink to="/payments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <CreditCard size={20} /> Payments
         </NavLink>
