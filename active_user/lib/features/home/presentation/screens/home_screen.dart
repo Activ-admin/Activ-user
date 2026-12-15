@@ -25,6 +25,7 @@ import 'package:activ_user_app/features/home/presentation/widgets/upcoming_booki
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/utils/venue_discount.dart';
+import 'package:geolocator/geolocator.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -43,6 +44,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Map<String, dynamic>? _upcomingBooking;
   double? _latitude;
   double? _longitude;
+  double? _deviceLatitude;
+  double? _deviceLongitude;
 
   final List<Map<String, String>> _categories = List<Map<String, String>>.of(
     mergeAssetSportCategories(const <Map<String, String>>[]),
@@ -78,6 +81,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _hydrateSelectedLocation();
       _hydrateCachedCatalog();
       _loadCatalog();
+      unawaited(_resolveDeviceLocation());
     });
   }
 
@@ -98,6 +102,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(nearbyActivitiesFuture);
 
     unawaited(_loadUpcomingBooking());
+  }
+
+  Future<void> _resolveDeviceLocation() async {
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.low,
+        timeLimit: const Duration(seconds: 6),
+      );
+      if (!mounted) return;
+      setState(() {
+        _deviceLatitude = pos.latitude;
+        _deviceLongitude = pos.longitude;
+      });
+    } catch (_) {
+      // Location unavailable or permission denied; keep showing venues without distance.
+    }
   }
 
   void _hydrateSelectedLocation() {
@@ -309,7 +337,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       'title': v['name'] ?? v['title'] ?? 'ACTIV Venue',
       'imagePath': venueCardCoverImage(v),
       'imageUrls': images,
-      'distance': venueCardDistanceText(v),
+      'latitude': v['latitude'],
+      'longitude': v['longitude'],
+      'distanceKm': v['distanceKm'],
+      'distance': venueCardDistanceText(
+        v,
+        userLat: _latitude ?? _deviceLatitude,
+        userLon: _longitude ?? _deviceLongitude,
+      ),
       'location': venueCardLocationText(v),
       'discount': venueDiscountText(v),
       'rating': rating.toDouble(),
@@ -691,9 +726,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                           title: venue['title'] ?? '',
                                           imagePath: venueCardCoverImage(venue),
                                           imageUrls: images,
-                                          distance:
-                                              venue['distance']?.toString() ??
-                                              '',
+                                          distance: venueCardDistanceText(
+                                            venue,
+                                            userLat:
+                                                _latitude ?? _deviceLatitude,
+                                            userLon:
+                                                _longitude ?? _deviceLongitude,
+                                          ),
                                           location:
                                               venue['location']?.toString() ??
                                               '',

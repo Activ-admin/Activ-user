@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:activ_user_app/features/saved_venues/presentation/state/saved_venues_provider.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
+import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/widgets/image/app_network_image.dart';
 import 'package:activ_user_app/core/widgets/cards/offer_badge.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
@@ -16,16 +19,42 @@ int? venueCardPricePaise(Object? value) {
   return int.tryParse(value?.toString() ?? '');
 }
 
-String venueCardDistanceText(Map<String, dynamic> venue) {
+String venueCardDistanceText(
+  Map<String, dynamic> venue, {
+  double? userLat,
+  double? userLon,
+}) {
   final raw = venue['distanceKm'] ?? venue['distance'];
-  if (raw == null || raw.toString().trim().isEmpty) return '';
-  if (raw.toString().toLowerCase().contains('km')) return raw.toString();
-  final distance = num.tryParse(raw.toString());
-  if (distance == null) return raw.toString();
-  final formatted = distance
-      .toStringAsFixed(2)
-      .replaceFirst(RegExp(r'\.?0+$'), '');
-  return '$formatted km';
+  if (raw != null && raw.toString().trim().isNotEmpty) {
+    if (raw.toString().toLowerCase().contains('km')) return raw.toString();
+    final distance = num.tryParse(raw.toString());
+    if (distance == null) return raw.toString();
+    final formatted = distance
+        .toStringAsFixed(2)
+        .replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$formatted km';
+  }
+  final vLat = double.tryParse(venue['latitude']?.toString() ?? '');
+  final vLon = double.tryParse(venue['longitude']?.toString() ?? '');
+  final selected = SharedPrefService.selectedLocation;
+  final uLat = userLat ?? selected?.latitude;
+  final uLon = userLon ?? selected?.longitude;
+  if (vLat != null && vLon != null && uLat != null && uLon != null) {
+    const earthRadiusKm = 6371.0;
+    final dLat = (vLat - uLat) * math.pi / 180.0;
+    final dLon = (vLon - uLon) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(uLat * math.pi / 180.0) *
+            math.cos(vLat * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    final km = earthRadiusKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    final formatted = km
+        .toStringAsFixed(1)
+        .replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$formatted km';
+  }
+  return '';
 }
 
 String venueCardLocationText(Map<String, dynamic> venue) {
@@ -136,6 +165,39 @@ class VenueCard extends ConsumerStatefulWidget {
 }
 
 class _VenueCardState extends ConsumerState<VenueCard> {
+  final PageController _pageController = PageController();
+  int _currentPage = 0;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  List<String> get _cardImages {
+    final seen = <String>{};
+    final result = <String>[];
+    void addUrl(String? raw) {
+      final url = raw?.trim() ?? '';
+      if (url.isNotEmpty && seen.add(url)) {
+        result.add(url);
+      }
+    }
+
+    addUrl(widget.imagePath);
+    if (widget.imageUrls != null) {
+      for (final url in widget.imageUrls!) {
+        addUrl(url);
+      }
+    }
+    for (final raw in widget.activities) {
+      final act = _venueActivityValue(raw);
+      addUrl(act['coverImageUrl']?.toString());
+    }
+    if (result.isEmpty) return const [''];
+    return result.take(3).toList(growable: false);
+  }
+
   // Custom Google Rating Badge in bottom right corner
   Widget _buildRatingBadge() {
     return VenueRatingBadge(
@@ -157,25 +219,25 @@ class _VenueCardState extends ConsumerState<VenueCard> {
   Widget _buildActivityChip(Map<String, dynamic> activity) {
     final value = _venueActivityValue(activity);
     return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 9),
       decoration: BoxDecoration(
         color: AppColors.blackColor2.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           AppSvg(
             iconForActivityChip(value['sportCode']?.toString()),
-            width: 17,
-            height: 17,
+            width: 14,
+            height: 14,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           AppText.small(
             value['name']?.toString() ?? '',
             color: AppColors.white,
-            fontSize: 13,
+            fontSize: 11.5,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -224,11 +286,31 @@ class _VenueCardState extends ConsumerState<VenueCard> {
         borderRadius: BorderRadius.circular(8),
         child: Stack(
           children: [
-            // Keep the lowest-price activity cover stable on listing cards.
+            // Swipeable venue images (up to 3)
             Positioned.fill(
-              child: AppNetworkImage(
-                imagePath: widget.imagePath,
-                borderRadius: 0,
+              child: Builder(
+                builder: (context) {
+                  final images = _cardImages;
+                  if (images.length <= 1) {
+                    return AppNetworkImage(
+                      imagePath: images.first,
+                      borderRadius: 0,
+                    );
+                  }
+                  return PageView.builder(
+                    controller: _pageController,
+                    itemCount: images.length,
+                    onPageChanged: (index) {
+                      setState(() => _currentPage = index);
+                    },
+                    itemBuilder: (context, index) {
+                      return AppNetworkImage(
+                        imagePath: images[index],
+                        borderRadius: 0,
+                      );
+                    },
+                  );
+                },
               ),
             ),
 
@@ -311,101 +393,133 @@ class _VenueCardState extends ConsumerState<VenueCard> {
               ),
             ),
 
-            // 5. Overlaid Title & Details at the bottom
+            // 5. Overlaid Title, Dots & Details at the bottom
             Positioned(
               left: 12,
               right: 12,
-              bottom: 12,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              bottom: 8,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AppText.bold(
-                          widget.title,
-                          fontSize: 21,
-                          color: AppColors.white,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            if (widget.distance.isNotEmpty ||
-                                widget.location.isNotEmpty) ...[
-                              const Icon(
-                                Icons.location_on,
-                                color: AppColors.white,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 3),
-                            ],
-                            Expanded(
-                              child: AppText.small(
-                                [
-                                  if (widget.distance.isNotEmpty)
-                                    widget.distance,
-                                  if (widget.location.isNotEmpty)
-                                    widget.location,
-                                ].join('  |  '),
-                                fontSize: 14,
-                                color: AppColors.white,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final activity in widget.activities.take(
-                                3,
-                              )) ...[
-                                _buildActivityChip(activity),
-                                const SizedBox(width: 6),
-                              ],
-                            ],
+                  if (_cardImages.length > 1) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(_cardImages.length, (i) {
+                        final active = i == _currentPage;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: active ? 7 : 5,
+                          height: active ? 7 : 5,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: active
+                                ? AppColors.white
+                                : AppColors.white.withValues(alpha: 0.45),
                           ),
-                        ),
-                      ],
+                        );
+                      }),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    const SizedBox(height: 8),
+                  ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _buildRatingBadge(),
-                      if (_priceText().isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        AppText.small(
-                          'From',
-                          color: AppColors.white,
-                          fontSize: 12,
-                        ),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             AppText.bold(
-                              '₹${_priceText()}',
-                              color: AppColors.primary,
-                              fontSize: 23,
-                              height: 1,
-                            ),
-                            AppText.small(
-                              '/hr',
+                              widget.title,
+                              fontSize: 18,
                               color: AppColors.white,
-                              fontSize: 12,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Row(
+                              children: [
+                                if (widget.distance.isNotEmpty ||
+                                    widget.location.isNotEmpty) ...[
+                                  const Icon(
+                                    Icons.location_on,
+                                    color: AppColors.white,
+                                    size: 15,
+                                  ),
+                                  const SizedBox(width: 3),
+                                ],
+                                Expanded(
+                                  child: AppText.small(
+                                    [
+                                      if (widget.distance.isNotEmpty)
+                                        widget.distance,
+                                      if (widget.location.isNotEmpty)
+                                        widget.location,
+                                    ].join('  |  '),
+                                    fontSize: 12.5,
+                                    color: AppColors.white,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Row(
+                                children: [
+                                  for (final activity in widget.activities) ...[
+                                    _buildActivityChip(activity),
+                                    const SizedBox(width: 6),
+                                  ],
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _buildRatingBadge(),
+                          if (_priceText().isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                AppText.small(
+                                  'From',
+                                  color: AppColors.white,
+                                  fontSize: 12,
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    AppText.bold(
+                                      '₹${_priceText()}',
+                                      color: AppColors.primary,
+                                      fontSize: 23,
+                                      height: 1,
+                                    ),
+                                    AppText.small(
+                                      '/hr',
+                                      color: AppColors.white,
+                                      fontSize: 12,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
                 ],

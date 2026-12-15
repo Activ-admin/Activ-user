@@ -17,6 +17,12 @@ describe("BookingService", () => {
           facility: {
             venueId: "venue",
             venue: { status: "PUBLISHED", bookingAccept: true },
+            activity: {
+              status: "PUBLISHED",
+              venueActivities: {
+                some: { venueId: "venue", status: "APPROVED" },
+              },
+            },
           },
         }),
       }),
@@ -64,6 +70,14 @@ describe("BookingService", () => {
           endsAt: new Date(Date.now() + 3_600_000),
           status: "AVAILABLE",
           pricePaise: BigInt(10000),
+          facility: {
+            venueId: "venue",
+            venue: { status: "PUBLISHED", bookingAccept: true },
+            activity: {
+              status: "PUBLISHED",
+              venueActivities: [{ venueId: "venue" }],
+            },
+          },
         }),
       },
       bookingAttempt: {
@@ -86,6 +100,35 @@ describe("BookingService", () => {
     const result = await service.getAvailability("slot");
     expect(result.availableQuantity).toBe(1);
     expect(result.pricePaise).toBe("10000");
+  });
+
+  it("rejects a stale slot whose activity is no longer live at the venue", async () => {
+    const prisma = {
+      slot: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: "stale-slot",
+          facilityId: "facility",
+          capacity: 1,
+          bookedQuantity: 0,
+          startsAt: new Date(Date.now() + 60_000),
+          endsAt: new Date(Date.now() + 3_600_000),
+          status: "AVAILABLE",
+          pricePaise: 10_000n,
+          facility: {
+            venueId: "venue",
+            venue: { status: "PUBLISHED", bookingAccept: true },
+            activity: { status: "PUBLISHED", venueActivities: [] },
+          },
+        }),
+      },
+      bookingAttempt: { aggregate: jest.fn() },
+    };
+    const service = new BookingService(prisma as never);
+
+    await expect(service.getAvailability("stale-slot")).rejects.toThrow(
+      "Slot is not bookable",
+    );
+    expect(prisma.bookingAttempt.aggregate).not.toHaveBeenCalled();
   });
 
   it("keeps participant count separate from the one-court booking quantity", async () => {
@@ -154,6 +197,10 @@ describe("BookingService", () => {
                 city: "Partner Display City",
                 state: "Venue State",
               },
+            },
+            activity: {
+              status: "PUBLISHED",
+              venueActivities: [{ venueId: "venue" }],
             },
           },
         }),

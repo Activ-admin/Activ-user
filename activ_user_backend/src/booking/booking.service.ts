@@ -41,10 +41,34 @@ export class BookingService {
           facilityId: true,
           status: true,
           pricePaise: true,
+          facility: {
+            select: {
+              venueId: true,
+              venue: { select: { status: true, bookingAccept: true } },
+              activity: {
+                select: {
+                  status: true,
+                  venueActivities: {
+                    where: { status: "APPROVED" },
+                    select: { venueId: true },
+                  },
+                },
+              },
+            },
+          },
         },
       }),
     );
-    if (!slot || slot.status !== "AVAILABLE")
+    if (
+      !slot ||
+      slot.status !== "AVAILABLE" ||
+      slot.facility.venue.status !== "PUBLISHED" ||
+      !slot.facility.venue.bookingAccept ||
+      slot.facility.activity.status !== "PUBLISHED" ||
+      !slot.facility.activity.venueActivities.some(
+        (link) => link.venueId === slot.facility.venueId,
+      )
+    )
       throw new BadRequestException("Slot is not bookable");
     const held = await timePerfStage("booking.slotAvailability.holdsDb", () =>
       this.prisma.bookingAttempt.aggregate({
@@ -118,6 +142,12 @@ export class BookingService {
             facility: {
               venueId,
               venue: { status: "PUBLISHED", bookingAccept: true },
+              activity: {
+                status: "PUBLISHED",
+                venueActivities: {
+                  some: { venueId, status: "APPROVED" },
+                },
+              },
             },
           },
           orderBy: { startsAt: "asc" },
@@ -430,6 +460,15 @@ export class BookingService {
                   },
                 },
               },
+              activity: {
+                select: {
+                  status: true,
+                  venueActivities: {
+                    where: { status: "APPROVED" },
+                    select: { venueId: true },
+                  },
+                },
+              },
             },
           },
         },
@@ -439,7 +478,11 @@ export class BookingService {
         slot.status !== "AVAILABLE" ||
         slot.startsAt <= new Date() ||
         slot.facility.venue.status !== "PUBLISHED" ||
-        !slot.facility.venue.bookingAccept
+        !slot.facility.venue.bookingAccept ||
+        slot.facility.activity.status !== "PUBLISHED" ||
+        !slot.facility.activity.venueActivities.some(
+          (link) => link.venueId === slot.facility.venueId,
+        )
       )
         throw new BadRequestException("Slot is not bookable");
       const active = await tx.bookingAttempt.aggregate({

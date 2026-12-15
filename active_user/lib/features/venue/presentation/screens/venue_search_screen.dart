@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/widgets/fields/app_search_bar.dart';
 import 'package:activ_user_app/features/venue/presentation/models/venue_filter_data.dart';
 import 'package:activ_user_app/shared/widgets/navigation/custom_bottom_nav_bar.dart';
@@ -129,11 +130,12 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
       }
       if (selectedIndex >= sports.length) selectedIndex = 0;
       final activityId = sports[selectedIndex]['id']?.toString();
+      final selectedLoc = SharedPrefService.selectedLocation;
       final result = await ActivApiClient.instance.getVenues(
         activityId: activityId,
         cityCode: widget.cityCode,
-        latitude: widget.latitude,
-        longitude: widget.longitude,
+        latitude: widget.latitude ?? selectedLoc?.latitude,
+        longitude: widget.longitude ?? selectedLoc?.longitude,
         radiusKm: widget.radiusKm,
       );
       if (!mounted) return;

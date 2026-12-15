@@ -49,7 +49,7 @@ void showAllSportsBottomSheet(
               top: false,
               child: Column(
                 children: [
-                  const AppBottomSheetHeader(title: 'Pick a Sport'),
+                  const AppBottomSheetHeader(title: 'Pick an Activity'),
                   const SizedBox(height: 24),
                   Expanded(
                     child: GridView.builder(

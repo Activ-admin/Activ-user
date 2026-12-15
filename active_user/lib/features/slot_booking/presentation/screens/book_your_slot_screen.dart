@@ -49,14 +49,14 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.initialActivity != null) {
-        ref
-            .read(bookSlotControllerProvider.notifier)
-            .selectActivity(widget.initialActivity!);
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final controller = ref.read(bookSlotControllerProvider.notifier);
       if (widget.venueId != null) {
-        ref.read(bookSlotControllerProvider.notifier).loadAvailability(widget.venueId!, DateTime.now());
+        await controller.loadAvailability(widget.venueId!, DateTime.now());
+        if (!mounted) return;
+      }
+      if (widget.initialActivity != null) {
+        controller.selectActivity(widget.initialActivity!);
       }
     });
   }

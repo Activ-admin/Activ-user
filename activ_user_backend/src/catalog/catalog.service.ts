@@ -1124,6 +1124,14 @@ export class CatalogService {
               },
             },
             facilities: {
+              where: {
+                activity: {
+                  status: CatalogueStatus.PUBLISHED,
+                  venueActivities: {
+                    some: { venueId, status: ApprovalStatus.APPROVED },
+                  },
+                },
+              },
               select: {
                 id: true,
                 name: true,
@@ -1370,6 +1378,9 @@ export class CatalogService {
         name: facility.name,
         capacity: facility.capacity,
       }));
+      const visibleFacilityIds = new Set(
+        normalizedFacilities.map((facility) => facility.id),
+      );
       const serviceAmenitiesByService = new Map<string, unknown[]>();
       for (const amenity of serviceAmenities) {
         const items =
@@ -1518,7 +1529,11 @@ export class CatalogService {
         imagePath: primaryImage?.url ?? enriched.imagePath,
         imageUrls: imageUrls.length ? imageUrls : enriched.imageUrls,
         todaySlots: todaySlots
-          .filter((slot) => slot.capacity > slot.bookedQuantity)
+          .filter(
+            (slot) =>
+              visibleFacilityIds.has(slot.facilityId) &&
+              slot.capacity > slot.bookedQuantity,
+          )
           .map((slot) => ({
             slotId: slot.id,
             facilityId: slot.facilityId,
