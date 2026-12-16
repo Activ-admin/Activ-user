@@ -17,6 +17,9 @@ describe("BookingService", () => {
           facility: {
             venueId: "venue",
             venue: { status: "PUBLISHED", bookingAccept: true },
+            partnerServices: {
+              some: { status: "APPROVED", isActive: true },
+            },
             activity: {
               status: "PUBLISHED",
               venueActivities: {
@@ -73,6 +76,7 @@ describe("BookingService", () => {
           facility: {
             venueId: "venue",
             venue: { status: "PUBLISHED", bookingAccept: true },
+            partnerServices: [{ id: "service" }],
             activity: {
               status: "PUBLISHED",
               venueActivities: [{ venueId: "venue" }],
@@ -117,6 +121,7 @@ describe("BookingService", () => {
           facility: {
             venueId: "venue",
             venue: { status: "PUBLISHED", bookingAccept: true },
+            partnerServices: [],
             activity: { status: "PUBLISHED", venueActivities: [] },
           },
         }),
@@ -187,6 +192,7 @@ describe("BookingService", () => {
             id: "facility",
             venueId: "venue",
             onboardingData: { numberOfCourt: 1 },
+            partnerServices: [{ id: "service" }],
             venue: {
               id: "venue",
               partnerId: "partner",

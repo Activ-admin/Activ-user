@@ -596,6 +596,7 @@ model PartnerVenueService {
   durationMinutes    Int?                       @map("duration_minutes")
   pricePerHourPaise  BigInt?                    @map("price_per_hour_paise")
   status             PartnerVenueServiceStatus  @default(DRAFT)
+  isActive           Boolean                    @default(true) @map("is_active")
   onboardingData     Json                       @default("{}") @map("onboarding_data")
   reviewedBy         String?                    @map("reviewed_by") @db.Uuid
   approvedBy         String?                    @map("approved_by") @db.Uuid

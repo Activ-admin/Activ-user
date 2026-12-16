@@ -45,6 +45,10 @@ export class BookingService {
             select: {
               venueId: true,
               venue: { select: { status: true, bookingAccept: true } },
+              partnerServices: {
+                where: { status: "APPROVED", isActive: true },
+                select: { id: true },
+              },
               activity: {
                 select: {
                   status: true,
@@ -64,6 +68,7 @@ export class BookingService {
       slot.status !== "AVAILABLE" ||
       slot.facility.venue.status !== "PUBLISHED" ||
       !slot.facility.venue.bookingAccept ||
+      slot.facility.partnerServices.length === 0 ||
       slot.facility.activity.status !== "PUBLISHED" ||
       !slot.facility.activity.venueActivities.some(
         (link) => link.venueId === slot.facility.venueId,
@@ -142,6 +147,9 @@ export class BookingService {
             facility: {
               venueId,
               venue: { status: "PUBLISHED", bookingAccept: true },
+              partnerServices: {
+                some: { status: "APPROVED", isActive: true },
+              },
               activity: {
                 status: "PUBLISHED",
                 venueActivities: {
@@ -253,7 +261,11 @@ export class BookingService {
   private resourceServices(facilityIds: string[]) {
     if (!facilityIds.length) return Promise.resolve([]);
     return this.prisma.partnerVenueService.findMany({
-      where: { facilityId: { in: facilityIds } },
+      where: {
+        facilityId: { in: facilityIds },
+        status: "APPROVED",
+        isActive: true,
+      },
       select: {
         facilityId: true,
         onboardingData: true,
@@ -333,6 +345,8 @@ export class BookingService {
        and a.service_category_id = pvs.service_category_id
       where pvs.venue_id = ${venueId}::uuid
         and pvs.facility_id in (${Prisma.join(facilityIds.map((id) => Prisma.sql`${id}::uuid`))})
+        and pvs.status = 'APPROVED'
+        and pvs.is_active = true
     `;
   }
 
@@ -453,6 +467,10 @@ export class BookingService {
         include: {
           facility: {
             include: {
+              partnerServices: {
+                where: { status: "APPROVED", isActive: true },
+                select: { id: true },
+              },
               venue: {
                 include: {
                   partnerProfile: {
@@ -479,6 +497,7 @@ export class BookingService {
         slot.startsAt <= new Date() ||
         slot.facility.venue.status !== "PUBLISHED" ||
         !slot.facility.venue.bookingAccept ||
+        slot.facility.partnerServices.length === 0 ||
         slot.facility.activity.status !== "PUBLISHED" ||
         !slot.facility.activity.venueActivities.some(
           (link) => link.venueId === slot.facility.venueId,
@@ -497,7 +516,11 @@ export class BookingService {
       });
       const [service, walkIns] = await Promise.all([
         tx.partnerVenueService.findFirst({
-          where: { facilityId: slot.facilityId },
+          where: {
+            facilityId: slot.facilityId,
+            status: "APPROVED",
+            isActive: true,
+          },
           select: {
             onboardingData: true,
             answers: {
