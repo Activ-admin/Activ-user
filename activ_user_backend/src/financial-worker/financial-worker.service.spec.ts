@@ -362,6 +362,12 @@ describe("refund settlement safety", () => {
     const { service, prisma } = serviceWith({ REFUND_ENTITLEMENT_POLICY: "MANUAL_REVIEW" });
     prisma.$executeRaw.mockResolvedValue(1);
     await service.monitorRefunds();
+    expect(sqlText(prisma.$executeRaw)).toContain(
+      "REFUND_ENTITLEMENT_RECONCILIATION_REQUIRED",
+    );
+    expect(sqlText(prisma.$executeRaw)).toContain(
+      "refund.status = 'PROCESSED'",
+    );
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_ALLOCATION");
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_DURING_PAYOUT");
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_PAYOUT");

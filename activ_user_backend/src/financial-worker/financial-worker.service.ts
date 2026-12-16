@@ -589,7 +589,9 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           Array<{ id: string }>
         >(Prisma.sql`
         SELECT j.id FROM financial_journal_entries j
-        WHERE j.id IN (${Prisma.join(allocations.map((item) => item.entry_id))})
+        WHERE j.id IN (${Prisma.join(
+          allocations.map((item) => Prisma.sql`${item.entry_id}::uuid`),
+        )})
           AND NOT EXISTS (SELECT 1 FROM settlement_allocations a
             WHERE a.journal_entry_id = j.id AND a.recovered_at IS NULL)
         FOR UPDATE`);
@@ -924,6 +926,20 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         'refund', id::text, jsonb_build_object('status', status, 'updatedAt', updated_at)
       FROM refunds WHERE status = 'PROCESSING' AND updated_at < now() - interval '15 minutes'
       ON CONFLICT (exception_key) DO NOTHING`;
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      SELECT gen_random_uuid(), 'refund-entitlement:' || refund.id,
+        'REFUND_ENTITLEMENT_RECONCILIATION_REQUIRED', 'WARNING',
+        'refund', refund.id::text,
+        jsonb_build_object('bookingId', refund.booking_id,
+          'paymentId', refund.payment_id, 'amountPaise', refund.amount_paise::text,
+          'refundStatus', refund.status, 'policy', ${this.refundPolicy()})
+      FROM refunds refund
+      WHERE refund.status = 'PROCESSED'
+      ON CONFLICT (exception_key) DO UPDATE SET
+        category = EXCLUDED.category, severity = EXCLUDED.severity,
+        details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
     await this.prisma.$executeRaw`
       UPDATE settlement_batches batch SET status = 'HELD',
         hold_reason = 'REFUND_AFTER_ALLOCATION', updated_at = now()

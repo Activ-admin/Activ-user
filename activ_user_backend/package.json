@@ -24,6 +24,7 @@
     "db:latency": "ts-node scripts/db-latency.ts",
     "test": "jest --runInBand --detectOpenHandles",
     "test:integration": "cross-env RUN_INTEGRATION_TESTS=1 jest --runInBand test/integration",
+    "test:postgres": "node scripts/run-postgres-integration.cjs",
     "test:watch": "jest --watch",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
