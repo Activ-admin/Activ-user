@@ -18,6 +18,26 @@ export const apiClient = axios.create({
 
 let refreshPromise: Promise<string | null> | null = null;
 
+export type RatingsResponse = {
+  venues: { id: string; name: string; city: string; count: number; average: number }[];
+  items: {
+    id: string; venueId: string; rating: number; body: string | null;
+    userName: string | null; bookingCode: string; createdAt: string;
+  }[];
+};
+
+export type TicketStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
+export type SupportTicket = {
+  id: string;
+  subject: string;
+  message: string;
+  status: TicketStatus;
+  createdAt: string;
+  updatedAt: string;
+  user: { id: string; name: string | null; email: string | null; phoneE164: string | null };
+  booking: { id: string; publicCode: string; status?: string } | null;
+};
+
 type ListResponse<T = any> = {
   items: T[];
   total: number;
@@ -37,6 +57,15 @@ export type WebsiteContact = {
   createdAt: string;
 };
 
+type ContentItem = {
+  id: string;
+  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  publishedAt: string | null;
+  updatedAt: string;
+};
+export type AppFaq = ContentItem & { question: string; answer: string; sortOrder: number };
+export type AppPolicy = ContentItem & { type: string; version: string; title: string };
+
 export type WebsiteFaq = {
   id: string;
   category: string;
@@ -53,6 +82,24 @@ export type WebsiteAdminProfile = {
   name: string;
   email: string;
   role: string;
+};
+
+export type AuditLogItem = {
+  id: string;
+  actorId?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeJson?: unknown;
+  afterJson?: unknown;
+  createdAt: string;
+  actor?: {
+    id: string;
+    name?: string | null;
+    email?: string | null;
+    phoneE164?: string | null;
+    isAdmin?: boolean;
+  } | null;
 };
 
 const dataRequest = <T>(request: Promise<unknown>) => request as Promise<T>;
@@ -192,16 +239,40 @@ export const AdminApi = {
   removeVenueActivity: (venueId: string, activityId: string) => dataRequest<any>(apiClient.delete(`/admin/venues/${venueId}/activities/${activityId}`)),
 
   // Payments & Refunds
+  getPaymentDetails: (id: string) => dataRequest<any>(apiClient.get(`/admin/payments/${id}`)),
   getPayments: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/payments', { params })),
   getRefunds: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/refunds', { params })),
 
+  getRatings: (params: { page: number; limit: number; venueId?: string }) =>
+    dataRequest<RatingsResponse>(apiClient.get('/admin/ratings', { params })),
+
   // Support
-  getSupportTickets: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/support/tickets', { params })),
-  updateTicketStatus: (id: string, status: string) => dataRequest<any>(apiClient.patch(`/admin/support/tickets/${id}/status`, { status })),
+  getSupportTickets: (params?: { page: number; limit: number; status?: TicketStatus }) => dataRequest<ListResponse<SupportTicket>>(apiClient.get('/admin/support/tickets', { params })),
+  getSupportTicket: (id: string) => dataRequest<SupportTicket>(apiClient.get(`/admin/support/tickets/${id}`)),
+  updateTicketStatus: (id: string, status: TicketStatus) => dataRequest<Pick<SupportTicket, 'id' | 'status'>>(apiClient.patch(`/admin/support/tickets/${id}/status`, { status })),
 
   // Content/Catalog
   getCoupons: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/coupons', { params })),
-  getFaqs: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/content/faqs', { params })),
+  getFaqs: () => dataRequest<AppFaq[]>(apiClient.get('/admin/content/faqs')),
+  getPolicies: () => dataRequest<AppPolicy[]>(apiClient.get('/admin/content/policies')),
+  getPolicy: (id: string) => dataRequest<AppPolicy & { body: string }>(apiClient.get('/admin/content/policies/' + id)),
+  savePolicy: (data: Pick<AppPolicy, 'type' | 'title' | 'version'> & { body: string }, id?: string) =>
+    id ? apiClient.patch('/admin/content/policies/' + id, data) : apiClient.post('/admin/content/policies', data),
+  saveFaq: (data: Pick<AppFaq, 'question' | 'answer' | 'sortOrder'>, id?: string) =>
+    id ? apiClient.patch('/admin/content/faqs/' + id, data) : apiClient.post('/admin/content/faqs', data),
+  setContentStatus: (kind: 'faqs' | 'policies', id: string, status: 'PUBLISHED' | 'ARCHIVED') =>
+    apiClient.patch(`/admin/content/${kind}/${id}/status`, { status }),
+
+  // Audit Logs
+  getAuditLogs: (params?: {
+    search?: string;
+    action?: string;
+    entityType?: string;
+    from?: string;
+    to?: string;
+    page?: number;
+    limit?: number;
+  }) => dataRequest<ListResponse<AuditLogItem>>(apiClient.get('/admin/audit-logs', { params })),
 
 
   // Helpers

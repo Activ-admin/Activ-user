@@ -945,9 +945,10 @@ class ActivApiClient {
     final inFlight = _inFlightGetRequests[key];
     if (inFlight != null) return inFlight;
 
-    final request = _send('GET', path, query: query);
+    final request = _send('GET', path, query: query).whenComplete(() {
+      _inFlightGetRequests.remove(key);
+    });
     _inFlightGetRequests[key] = request;
-    request.whenComplete(() => _inFlightGetRequests.remove(key));
     return request;
   }
 

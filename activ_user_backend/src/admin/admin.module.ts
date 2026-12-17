@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { PaymentsModule } from "../payments/payments.module";
 import { AuthModule } from "../auth/auth.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { AdminController } from "./admin.controller";
@@ -15,12 +16,13 @@ import { AdminCouponsService } from "./admin-coupons.service";
 import { AdminSupportService } from "./admin-support.service";
 import { AdminContentService } from "./admin-content.service";
 import { AdminNotificationsService } from "./admin-notifications.service";
+import { AdminAuditLogsService } from "./admin-audit-logs.service";
 import { CloudinaryService } from "./cloudinary.service";
 import { AdminFinanceController } from "./admin-finance.controller";
 import { AdminFinanceService } from "./admin-finance.service";
 
 @Module({
-  imports: [AuthModule, NotificationsModule],
+  imports: [AuthModule, NotificationsModule, PaymentsModule],
   controllers: [AdminController, AdminAuthController, AdminApiController, AdminFinanceController],
   providers: [
     AdminService,
@@ -34,6 +36,7 @@ import { AdminFinanceService } from "./admin-finance.service";
     AdminSupportService,
     AdminContentService,
     AdminNotificationsService,
+    AdminAuditLogsService,
     CloudinaryService,
     AdminFinanceService,
   ],

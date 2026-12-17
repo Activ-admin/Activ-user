@@ -15,6 +15,7 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import {
   IsEnum,
+  IsUUID,
   IsIn,
   IsOptional,
   IsString,
@@ -47,6 +48,7 @@ import { AdminCouponsService } from "./admin-coupons.service";
 import { AdminSupportService } from "./admin-support.service";
 import { AdminContentService } from "./admin-content.service";
 import { AdminNotificationsService } from "./admin-notifications.service";
+import { AdminAuditLogsService } from "./admin-audit-logs.service";
 import { AdminPerfInterceptor } from "./admin-perf.interceptor";
 import { VenueUploadFile } from "./cloudinary.service";
 
@@ -131,6 +133,12 @@ class CouponsQuery extends PageQuery {
   @IsOptional()
   @IsEnum(CouponStatus)
   status?: CouponStatus;
+}
+
+class RatingsQuery extends PageQuery {
+  @IsOptional()
+  @IsUUID()
+  venueId?: string;
 }
 
 class TicketsQuery extends PageQuery {
@@ -420,6 +428,28 @@ class ContentStatusDto {
   status!: ContentStatus;
 }
 
+class AuditLogsQuery extends PageQuery {
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @IsOptional()
+  @IsString()
+  action?: string;
+
+  @IsOptional()
+  @IsString()
+  entityType?: string;
+
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @IsOptional()
+  @IsString()
+  to?: string;
+}
+
 @Controller("admin")
 @UseGuards(JwtAuthGuard, RolesGuard)
 @UseInterceptors(AdminPerfInterceptor)
@@ -435,6 +465,7 @@ export class AdminApiController {
     private readonly support: AdminSupportService,
     private readonly content: AdminContentService,
     private readonly notifications: AdminNotificationsService,
+    private readonly auditLogs: AdminAuditLogsService,
   ) {}
 
   @Get("dashboard/overview")
@@ -626,6 +657,11 @@ export class AdminApiController {
     return this.payments.listPayments(query);
   }
 
+  @Get("payments/:paymentId")
+  paymentDetail(@Param("paymentId", ParseUUIDPipe) paymentId: string) {
+    return this.payments.paymentDetail(paymentId);
+  }
+
   @Get("refunds")
   listRefunds(@Query() query: RefundsQuery) {
     return this.payments.listRefunds(query);
@@ -664,6 +700,11 @@ export class AdminApiController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.coupons.setStatus(couponId, dto.status, user.id);
+  }
+
+  @Get("ratings")
+  ratings(@Query() query: RatingsQuery) {
+    return this.venues.ratings(query);
   }
 
   @Get("support/tickets")
@@ -730,6 +771,15 @@ export class AdminApiController {
     return this.content.createPolicy(dto, user.id);
   }
 
+  @Patch("content/policies/:policyId")
+  updatePolicyDraft(
+    @Param("policyId", ParseUUIDPipe) policyId: string,
+    @Body() dto: CreatePolicyDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.content.updatePolicyDraft(policyId, dto, user.id);
+  }
+
   @Patch("content/policies/:policyId/status")
   policyStatus(
     @Param("policyId", ParseUUIDPipe) policyId: string,
@@ -752,5 +802,10 @@ export class AdminApiController {
   @Get("notifications/stats")
   notificationStats() {
     return this.notifications.getNotificationStats();
+  }
+
+  @Get("audit-logs")
+  listAuditLogs(@Query() q: AuditLogsQuery) {
+    return this.auditLogs.listAuditLogs(q);
   }
 }

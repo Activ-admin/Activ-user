@@ -13,7 +13,7 @@ export class AdminContentService {
   async listFaqs(status?: ContentStatus) {
     return this.prisma.faq.findMany({
       where: status ? { status } : {},
-      orderBy: { sortOrder: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       select: {
         id: true,
         question: true,
@@ -31,6 +31,8 @@ export class AdminContentService {
     input: { question: string; answer: string; sortOrder?: number },
     actorId: string,
   ) {
+    if (!input.question.trim() || !input.answer.trim())
+      throw new BadRequestException("Question and answer are required");
     const faq = await this.prisma.$transaction(async (tx) => {
       const result = await tx.faq.create({
         data: {
@@ -61,6 +63,13 @@ export class AdminContentService {
     if (!(await this.prisma.faq.findUnique({ where: { id: faqId } })))
       throw new NotFoundException("FAQ not found");
     const data = { ...input };
+    for (const key of ["question", "answer"]) {
+      const value = data[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || !value.trim())
+        throw new BadRequestException("Question and answer are required");
+      data[key] = value.trim();
+    }
     if (data.publishedAt !== undefined)
       data.publishedAt = new Date(data.publishedAt as string);
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -133,6 +142,8 @@ export class AdminContentService {
     input: { type: string; version: string; title: string; body: string },
     actorId: string,
   ) {
+    if (![input.type, input.version, input.title, input.body].every(v => v.trim()))
+      throw new BadRequestException("All policy fields are required");
     const existing = await this.prisma.contentDocument.findUnique({
       where: {
         type_version: {
@@ -164,6 +175,30 @@ export class AdminContentService {
         },
       });
       return result;
+    });
+  }
+
+  async updatePolicyDraft(
+    id: string,
+    input: { type: string; version: string; title: string; body: string },
+    actorId: string,
+  ) {
+    const title = input.title.trim();
+    if (!title || !input.body.trim())
+      throw new BadRequestException("Title and body are required");
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.contentDocument.updateMany({
+        where: { id, type: input.type, version: input.version, status: "DRAFT" },
+        data: { title, body: input.body },
+      });
+      if (!result.count) throw new BadRequestException("Only drafts can be edited");
+      await tx.auditEvent.create({
+        data: {
+          actorId, action: "ADMIN_POLICY_DRAFT_UPDATED", entityType: "CONTENT",
+          entityId: id, afterJson: { title, version: input.version },
+        },
+      });
+      return { id };
     });
   }
 

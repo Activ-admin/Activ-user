@@ -25,6 +25,55 @@ export class AdminVenuesService {
     private readonly cloudinary: CloudinaryService,
   ) {}
 
+  async ratings({ venueId, page = 1, limit = 15 }: {
+    venueId?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const where: Prisma.ReviewWhereInput = {
+      status: "PUBLISHED",
+      ...(venueId && { booking: { slot: { facility: { venueId } } } }),
+    };
+    const [venues, items] = await Promise.all([
+      this.prisma.$queryRaw<Array<{
+        id: string; name: string; city: string; count: number; average: number;
+      }>>`
+        SELECT v.id, v.name, v.city_code AS city, COUNT(*)::int AS count,
+               AVG(r.rating)::float8 AS average
+        FROM reviews r
+        JOIN bookings b ON b.id = r.booking_id
+        JOIN slots s ON s.id = b.slot_id
+        JOIN facilities f ON f.id = s.facility_id
+        JOIN venues v ON v.id = f.venue_id
+        WHERE r.status = 'PUBLISHED'
+        GROUP BY v.id, v.name, v.city_code
+        ORDER BY v.name, v.city_code, v.id`,
+      this.prisma.review.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true, rating: true, body: true, createdAt: true,
+          user: { select: { name: true } },
+          booking: { select: {
+            publicCode: true,
+            slot: { select: { facility: { select: { venueId: true } } } },
+          } },
+        },
+      }),
+    ]);
+    return {
+      venues,
+      items: items.map(({ user, booking, ...review }) => ({
+        ...review,
+        userName: user.name,
+        bookingCode: booking.publicCode,
+        venueId: booking.slot.facility.venueId,
+      })),
+    };
+  }
+
   async list(params: {
     status?: PublishStatus;
     cityCode?: string;

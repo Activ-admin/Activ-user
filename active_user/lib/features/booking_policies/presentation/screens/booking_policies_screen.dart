@@ -30,9 +30,10 @@ class _BookingPoliciesScreenState extends State<BookingPoliciesScreen> {
   String? _error;
 
   static const _policyTypes = <String, String>{
-    'cancellation-policy': 'Cancelation Policy',
+    'cancellation-policy': 'Cancellation Policy',
     'booking-policy': 'Reschedule Policy',
     'refund-policy': 'Refund Policy',
+    'no-show-policy': 'No-show Policy',
   };
 
   static const _noShowRules = <String>[
@@ -55,11 +56,17 @@ class _BookingPoliciesScreenState extends State<BookingPoliciesScreen> {
     try {
       final sections = <_PolicySection>[];
       for (final entry in _policyTypes.entries) {
-        final policy = await ActivApiClient.instance.getPolicy(entry.key);
+        Map<String, dynamic> policy;
+        try {
+          policy = await ActivApiClient.instance.getPolicy(entry.key);
+        } on ActivApiException catch (error) {
+          if (entry.key != 'no-show-policy' || error.statusCode != 404) rethrow;
+          policy = {'body': _noShowRules.join('\n')};
+        }
         final title = policy['title']?.toString() ?? entry.value;
         final body = policy['body']?.toString() ?? '';
         final rules = body
-            .split(RegExp(r'(?<=[.!?])\s+'))
+            .split(RegExp(r'\n+|(?<=[.!?])\s+'))
             .map((sentence) => sentence.trim())
             .where((sentence) => sentence.isNotEmpty)
             .toList();
@@ -71,27 +78,18 @@ class _BookingPoliciesScreenState extends State<BookingPoliciesScreen> {
           ),
         );
       }
-      sections.add(const _PolicySection(
-        title: 'No-show Policy',
-        icon: AppAssets.venueRules,
-        rules: _noShowRules,
-      ));
       if (!mounted) return;
       setState(() => _sections = sections);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = 'Failed to load booking policies. Please try again.');
-    } finally {
-      if (mounted) {
-        // Ensure loading state is resolved even on success path.
-        setState(() {});
-      }
     }
   }
 
   String _iconFor(String type) {
     switch (type) {
       case 'cancellation-policy':
+      case 'no-show-policy':
         return AppAssets.venueRules;
       case 'refund-policy':
         return AppAssets.refundIcon;

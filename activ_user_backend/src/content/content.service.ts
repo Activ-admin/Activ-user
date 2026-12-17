@@ -29,7 +29,7 @@ export class ContentService {
   getFaqs() {
     return this.prisma.faq.findMany({
       where: { status: ContentStatus.PUBLISHED, publishedAt: { not: null } },
-      orderBy: { sortOrder: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       select: { id: true, question: true, answer: true },
     });
   }

@@ -1,34 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
-
-const List<Map<String, String>> _faqContent = [
-  {
-    'question': 'How do I book a sports venue?',
-    'answer':
-        'Browse venues, select your preferred date and time, then confirm your booking through the app.',
-  },
-  {
-    'question': 'Can I cancel my booking?',
-    'answer':
-        'Yes, you can cancel eligible bookings from My Bookings. Refunds depend on the venue cancellation policy.',
-  },
-  {
-    'question': 'Can I reschedule my booking?',
-    'answer':
-        'Yes, confirmed bookings can be rescheduled once before the slot starts, subject to availability.',
-  },
-  {
-    'question': 'When will I receive my booking confirmation?',
-    'answer':
-        'Your booking confirmation appears in the app as soon as payment is completed successfully.',
-  },
-  {
-    'question': 'What payment methods are accepted?',
-    'answer':
-        'You can pay using UPI, cards, wallets, and other supported online payment methods at checkout.',
-  },
-];
 
 class FaqsScreen extends StatefulWidget {
   const FaqsScreen({super.key});
@@ -40,6 +13,7 @@ class FaqsScreen extends StatefulWidget {
 class _FaqsScreenState extends State<FaqsScreen> {
   List<Map<String, String>> _faqs = [];
   bool _isLoading = true;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -51,11 +25,24 @@ class _FaqsScreenState extends State<FaqsScreen> {
     setState(() {
       _isLoading = true;
     });
-    if (!mounted) return;
-    setState(() {
-      _faqs = _faqContent;
-      _isLoading = false;
-    });
+    try {
+      final rows = await ActivApiClient.instance.getFaqs();
+      if (!mounted) return;
+      setState(() {
+        _faqs = rows.whereType<Map>().map((row) => {
+          'question': row['question'].toString(),
+          'answer': row['answer'].toString(),
+        }).toList();
+        _failed = false;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -70,6 +57,11 @@ class _FaqsScreenState extends State<FaqsScreen> {
               ? const Center(
                   child: CircularProgressIndicator(color: AppColors.primary),
                 )
+              : _failed
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('Could not load FAQs.'),
+                  TextButton(onPressed: _loadFaqs, child: const Text('Retry')),
+                ]))
               : _faqs.isEmpty
               ? const _FaqEmptyView()
               : ListView.separated(

@@ -73,6 +73,26 @@ export class PaymentsService {
       this.razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
   }
 
+  async lookupPaymentMethod(id: string, orderId: string): Promise<string | null> {
+    if (!this.razorpay || !/^pay_[a-zA-Z0-9]+$/.test(id)) return null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const payment = await Promise.race([
+        this.razorpay.payments.fetch(id),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 3000);
+        }),
+      ]);
+      return payment?.id === id && payment.order_id === orderId
+        ? payment.method || null
+        : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async createOrder(
     userId: string,
     attemptId: string,

@@ -349,9 +349,9 @@ function BookingDetailsPanel({
         </span>
       </header>
 
-      <div className="user-summary-grid">
+      <div className="user-summary-grid booking-summary">
         <SummaryCard label="Total Amount" value={formatMoney(booking.totalPaise)} />
-        <SummaryCard label="Payment Status" value={payment?.status || empty} />
+        <SummaryCard label="Payment Status" value={payment?.status?.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (char: string) => char.toUpperCase()) || empty} />
         <SummaryCard label="Duration" value={minutesBetween(slot?.startsAt, slot?.endsAt)} />
         <SummaryCard label="Status" value={booking.status || empty} />
       </div>

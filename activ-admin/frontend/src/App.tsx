@@ -5,14 +5,15 @@ import {
   BookOpen,
   Calendar,
   CreditCard,
-  Flag,
   History,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
  
+  // MapPin,
   MonitorCog,
   Settings,
+  Star,
   Tags,
   Users,
   Zap,
@@ -24,8 +25,11 @@ import UsersScreen from './screens/UsersScreen';
 import VenuesScreen from './screens/VenuesScreen';
 import PaymentsScreen from './screens/PaymentsScreen';
 import SupportScreen from './screens/SupportScreen';
+import RatingsScreen from './screens/RatingsScreen';
 import CatalogScreen from './screens/CatalogScreen';
+import ContentScreen from './screens/ContentScreen';
 import SettingsScreen from './screens/SettingsScreen';
+import AuditLogsScreen from './screens/AuditLogsScreen';
 import WebsiteAdminScreen from './screens/WebsiteAdminScreen';
 import './App.css';
 
@@ -97,11 +101,17 @@ const Sidebar = () => {
           <MapPin size={20} /> Venues
         </NavLink>
         */}
+        {/* <NavLink to="/venues" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <MapPin size={20} /> Venues
+        </NavLink> */}
         <NavLink to="/payments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <CreditCard size={20} /> Payments
         </NavLink>
         <NavLink to="/coupons" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Tags size={20} /> Coupons
+        </NavLink>
+        <NavLink to="/ratings" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Star size={20} /> Ratings
         </NavLink>
         <NavLink to="/support" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <LifeBuoy size={20} /> Support
@@ -114,9 +124,6 @@ const Sidebar = () => {
         </NavLink>
         <NavLink to="/audit-logs" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <History size={20} /> Audit Logs
-        </NavLink>
-        <NavLink to="/feature-flags" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <Flag size={20} /> Feature Flags
         </NavLink>
         <NavLink to="/settings" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Settings size={20} /> Settings
@@ -161,13 +168,13 @@ function App() {
           <Route path="/bookings" element={<ProtectedRoute><Layout><BookingsScreen /></Layout></ProtectedRoute>} />
           <Route path="/venues" element={<ProtectedRoute><Layout><VenuesScreen /></Layout></ProtectedRoute>} />
           <Route path="/payments" element={<ProtectedRoute><Layout><PaymentsScreen /></Layout></ProtectedRoute>} />
+          <Route path="/ratings" element={<ProtectedRoute><Layout><RatingsScreen /></Layout></ProtectedRoute>} />
           <Route path="/support" element={<ProtectedRoute><Layout><SupportScreen /></Layout></ProtectedRoute>} />
           <Route path="/catalog" element={<ProtectedRoute><Layout><CatalogScreen /></Layout></ProtectedRoute>} />
           <Route path="/coupons" element={<ProtectedRoute><Layout><CatalogScreen /></Layout></ProtectedRoute>} />
-          <Route path="/content" element={<ProtectedRoute><Layout><CatalogScreen /></Layout></ProtectedRoute>} />
+          <Route path="/content" element={<ProtectedRoute><Layout><ContentScreen /></Layout></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Layout><SupportScreen /></Layout></ProtectedRoute>} />
-          <Route path="/audit-logs" element={<ProtectedRoute><Layout><SettingsScreen /></Layout></ProtectedRoute>} />
-          <Route path="/feature-flags" element={<ProtectedRoute><Layout><SettingsScreen /></Layout></ProtectedRoute>} />
+          <Route path="/audit-logs" element={<ProtectedRoute><Layout><AuditLogsScreen /></Layout></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Layout><SettingsScreen /></Layout></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>

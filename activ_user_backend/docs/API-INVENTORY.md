@@ -25,7 +25,7 @@ Handles user authentication via OTP.
 
 ### 2. Admin Module (`/api/v1/admin`)
 Restricted to users with the `ADMIN` role. Powers the backend admin dashboard.
-- **Key Endpoints:** `/dashboard`, `/users`, `/bookings`, `/payments`, `/refunds`, `/feature-flags`, `/audit-logs`
+- **Key Endpoints:** `/dashboard`, `/users`, `/bookings`, `/payments`, `/refunds`, `/audit-logs`
 
 ### 3. Bookings Module (`/api/v1/bookings`)
 Manages the lifecycle of a venue booking (creating attempts, calculating prices, applying coupons, and processing checkout).
