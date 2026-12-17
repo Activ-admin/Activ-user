@@ -52,9 +52,9 @@ class CouponDetailsBottomSheet extends StatelessWidget {
             'Terms & conditions',
             color: AppColors.textPrimary),
           const SizedBox(height: 16),
-          _buildTerm('Valid on minimum order value ?'),
-          _buildTerm('Valid three times per user during campaign period'),
-          _buildTerm('Platform shall apply'),
+          if (coupon.perUserLimit != null)
+            _buildTerm('Uses per customer: ${coupon.perUserLimit}'),
+          _buildTerm('Valid until ${MaterialLocalizations.of(context).formatMediumDate(coupon.expiryDate)} at ${TimeOfDay.fromDateTime(coupon.expiryDate).format(context)}'),
         ]));
   }
 

@@ -18,6 +18,31 @@ export const apiClient = axios.create({
 
 let refreshPromise: Promise<string | null> | null = null;
 
+export type CouponInput = {
+  code: string;
+  percentOff: number | null;
+  amountOffPaise: number | null;
+  minBookingPaise: number;
+  startsAt: string;
+  endsAt: string;
+  maxRedemptions: number | null;
+  perUserLimit: number;
+  discountFunding?: string;
+  partnerFundingBps: number | null;
+};
+export type Coupon = Omit<CouponInput, 'amountOffPaise' | 'minBookingPaise'> & {
+  id: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  discountFunding: string;
+  minBookingPaise: string;
+  amountOffPaise: string | null;
+  _count: { redemptions: number };
+};
+export type Redemption = {
+  id: string; createdAt: string; userId: string; userName?: string;
+  bookingCode?: string; status?: string; discountPaise?: string;
+};
+
 export type RatingsResponse = {
   venues: { id: string; name: string; city: string; count: number; average: number }[];
   items: {
@@ -252,7 +277,14 @@ export const AdminApi = {
   updateTicketStatus: (id: string, status: TicketStatus) => dataRequest<Pick<SupportTicket, 'id' | 'status'>>(apiClient.patch(`/admin/support/tickets/${id}/status`, { status })),
 
   // Content/Catalog
-  getCoupons: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/coupons', { params })),
+  getCoupons: (params?: {page: number; limit: number}) => dataRequest<ListResponse<Coupon>>(apiClient.get('/admin/coupons', { params })),
+  saveCoupon: (data: CouponInput, id?: string) => id
+    ? apiClient.patch('/admin/coupons/' + id, data)
+    : apiClient.post('/admin/coupons', data),
+  setCouponStatus: (id: string, status: Coupon['status']) =>
+    apiClient.patch(`/admin/coupons/${id}/status`, {status}),
+  getCouponHistory: (id: string, page: number) =>
+    dataRequest<ListResponse<Redemption>>(apiClient.get(`/admin/coupons/${id}/redemptions`, {params: {page, limit: 10}})),
   getFaqs: () => dataRequest<AppFaq[]>(apiClient.get('/admin/content/faqs')),
   getPolicies: () => dataRequest<AppPolicy[]>(apiClient.get('/admin/content/policies')),
   getPolicy: (id: string) => dataRequest<AppPolicy & { body: string }>(apiClient.get('/admin/content/policies/' + id)),

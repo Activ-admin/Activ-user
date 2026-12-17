@@ -724,6 +724,7 @@ model Coupon {
   status            CouponStatus       @default(ACTIVE)
   percentOff        Int?               @map("percent_off")
   amountOffPaise    BigInt?            @map("amount_off_paise")
+  minBookingPaise   BigInt             @default(0) @map("min_booking_paise")
   startsAt          DateTime           @map("starts_at")
   endsAt            DateTime           @map("ends_at")
   maxRedemptions    Int?               @map("max_redemptions")

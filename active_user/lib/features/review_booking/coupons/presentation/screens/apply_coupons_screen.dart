@@ -32,11 +32,8 @@ class _ApplyCouponsScreenState extends State<ApplyCouponsScreen> {
       final items = await ActivApiClient.instance.getCoupons(bookingAttemptId: widget.bookingAttemptId);
       if (mounted) {
         setState(() {
-          _coupons = items.whereType<Map<String, dynamic>>().map((item) => CouponUiModel(
-            id: item['code']?.toString() ?? '', code: item['code']?.toString() ?? '',
-            description: item['percentOff'] == null ? 'Offer available' : '${item['percentOff']}% off',
-            minOrderValue: 0, discountAmount: 0, expiryDate: DateTime.tryParse('${item['endsAt']}') ?? DateTime.now(),
-          )).toList();
+          _coupons = items.whereType<Map<String, dynamic>>().map(CouponUiModel.fromApi).toList();
+          _error = null;
           _loading = false;
         });
       }
@@ -56,7 +53,7 @@ class _ApplyCouponsScreenState extends State<ApplyCouponsScreen> {
       final result = await ActivApiClient.instance.applyCoupon(widget.bookingAttemptId!, coupon.code);
       final quote = result['quote'] as Map<String, dynamic>?;
       final discount = ((quote?['discount'] as num?) ?? 0).toDouble() / 100;
-      if (mounted) Navigator.pop(context, CouponUiModel(id: coupon.id, code: coupon.code, description: coupon.description, minOrderValue: 0, discountAmount: discount, expiryDate: coupon.expiryDate));
+      if (mounted) Navigator.pop(context, CouponUiModel(id: coupon.id, code: coupon.code, description: coupon.description, minOrderValue: coupon.minOrderValue, perUserLimit: coupon.perUserLimit, discountAmount: discount, expiryDate: coupon.expiryDate));
     } on ActivApiException catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     }

@@ -1,3 +1,4 @@
+import 'package:activ_user_app/core/utils/inr_formatter.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/widgets/common/section_header.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
@@ -43,8 +44,8 @@ class _HomeCouponsSectionState extends State<HomeCouponsSection> {
   String _description(Map<String, dynamic> coupon) {
     final percentOff = coupon['percentOff'];
     if (percentOff is num) return '$percentOff% off';
-    final amountOffPaise = coupon['amountOffPaise'];
-    if (amountOffPaise is num) return 'Flat \u20B9${amountOffPaise ~/ 100} off';
+    final amountOffPaise = int.tryParse('${coupon['amountOffPaise']}');
+    if (amountOffPaise != null) return 'Flat ${formatInr(amountOffPaise / 100)} off';
     return 'Offer available';
   }
 

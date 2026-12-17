@@ -3,8 +3,31 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { CouponStatus } from "@prisma/client";
+import { Coupon, CouponStatus } from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
+
+type CouponInput = {
+  code: string;
+  percentOff?: number | null;
+  amountOffPaise?: number | null;
+  minBookingPaise?: number;
+  startsAt: string;
+  endsAt: string;
+  maxRedemptions?: number | null;
+  perUserLimit?: number;
+  discountFunding: "PLATFORM" | "PARTNER" | "SHARED";
+  partnerFundingBps?: number | null;
+};
+
+function serialize(c: Coupon) {
+  return {
+    ...c,
+    startsAt: c.startsAt.toISOString(),
+    endsAt: c.endsAt.toISOString(),
+    amountOffPaise: c.amountOffPaise?.toString() ?? null,
+    minBookingPaise: c.minBookingPaise.toString(),
+  };
+}
 
 @Injectable()
 export class AdminCouponsService {
@@ -27,6 +50,7 @@ export class AdminCouponsService {
           status: true,
           percentOff: true,
           amountOffPaise: true,
+          minBookingPaise: true,
           startsAt: true,
           endsAt: true,
           maxRedemptions: true,
@@ -41,6 +65,7 @@ export class AdminCouponsService {
     return {
       items: items.map((c) => ({
         ...c,
+        minBookingPaise: c.minBookingPaise.toString(),
         amountOffPaise: c.amountOffPaise?.toString() ?? null,
       })),
       page,
@@ -50,91 +75,167 @@ export class AdminCouponsService {
     };
   }
 
-  async create(
-    input: {
-      code: string;
-      percentOff?: number;
-      amountOffPaise?: number;
-      startsAt: string;
-      endsAt: string;
-      maxRedemptions?: number;
-      perUserLimit?: number;
-      discountFunding: "PLATFORM" | "PARTNER" | "SHARED";
-      partnerFundingBps?: number;
-    },
-    actorId: string,
+  async history(
+    couponId: string,
+    { page = 1, limit = 10 }: { page?: number; limit?: number },
   ) {
-    const code = input.code.trim().toUpperCase();
-    if (!code) throw new BadRequestException("Coupon code is required");
-    const existing = await this.prisma.coupon.findUnique({ where: { code } });
-    if (existing) throw new BadRequestException("Coupon code already exists");
-    if (input.percentOff && input.amountOffPaise)
-      throw new BadRequestException(
-        "Provide either percentOff or amountOff, not both",
-      );
-    if (!input.percentOff && !input.amountOffPaise)
-      throw new BadRequestException("Provide either percentOff or amountOff");
-    if (input.percentOff && (input.percentOff <= 0 || input.percentOff > 100))
-      throw new BadRequestException("percentOff must be 1-100");
-    if (input.amountOffPaise && input.amountOffPaise <= 0)
-      throw new BadRequestException("amountOff must be positive");
-    this.validateFunding(input.discountFunding, input.partnerFundingBps);
-
-    const created = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.coupon.create({
-        data: {
-          code,
-          percentOff: input.percentOff,
-          amountOffPaise: input.amountOffPaise
-            ? BigInt(input.amountOffPaise)
-            : null,
-          startsAt: new Date(input.startsAt),
-          endsAt: new Date(input.endsAt),
-          maxRedemptions: input.maxRedemptions,
-          perUserLimit: input.perUserLimit ?? 1,
-          discountFunding: input.discountFunding,
-          partnerFundingBps: input.discountFunding === "SHARED" ? input.partnerFundingBps : null,
+    const [items, total] = await Promise.all([
+      this.prisma.couponRedemption.findMany({
+        where: { couponId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+        select: { id: true, userId: true, bookingId: true, createdAt: true },
+      }),
+      this.prisma.couponRedemption.count({ where: { couponId } }),
+    ]);
+    const [users, bookings] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { id: { in: items.map((r) => r.userId) } },
+        select: { id: true, name: true },
+      }),
+      this.prisma.booking.findMany({
+        where: {
+          id: { in: items.flatMap((r) => (r.bookingId ? [r.bookingId] : [])) },
         },
-      });
+        select: {
+          id: true,
+          publicCode: true,
+          discountPaise: true,
+          status: true,
+        },
+      }),
+    ]);
+    return {
+      total,
+      items: items.map((r) => {
+        const booking = bookings.find((b) => b.id === r.bookingId);
+        return {
+          ...r,
+          userName: users.find((u) => u.id === r.userId)?.name,
+          bookingCode: booking?.publicCode,
+          status: booking?.status,
+          discountPaise: booking?.discountPaise.toString(),
+        };
+      }),
+    };
+  }
+
+  private async values(input: Partial<CouponInput>, old?: Coupon) {
+    const code = (input.code === undefined ? old?.code : input.code)
+      ?.trim()
+      .toUpperCase();
+    if (!code || /\s/.test(code))
+      throw new BadRequestException("Enter a code without spaces");
+    if (
+      code !== old?.code &&
+      (await this.prisma.coupon.findUnique({ where: { code } }))
+    )
+      throw new BadRequestException("Coupon code already exists");
+    const startsAt = new Date(
+      input.startsAt === undefined
+        ? (old?.startsAt ?? "")
+        : input.startsAt || "",
+    );
+    const endsAt = new Date(
+      input.endsAt === undefined ? (old?.endsAt ?? "") : input.endsAt || "",
+    );
+    if (!(startsAt < endsAt))
+      throw new BadRequestException("End must be after start");
+    const percentOff =
+      input.percentOff === undefined
+        ? (old?.percentOff ?? null)
+        : input.percentOff;
+    const amount =
+      input.amountOffPaise === undefined
+        ? (old?.amountOffPaise ?? null)
+        : input.amountOffPaise;
+    if (
+      (percentOff == null) === (amount == null) ||
+      (percentOff != null &&
+        (!Number.isInteger(percentOff) ||
+          percentOff < 1 ||
+          percentOff > 100)) ||
+      (amount != null && (!Number.isSafeInteger(Number(amount)) || amount <= 0))
+    )
+      throw new BadRequestException(
+        "Choose a percentage from 1 to 100 or a positive flat amount",
+      );
+    const minimum =
+      input.minBookingPaise === undefined
+        ? (old?.minBookingPaise ?? 0)
+        : input.minBookingPaise;
+    if (
+      minimum == null ||
+      !Number.isSafeInteger(Number(minimum)) ||
+      minimum < 0
+    )
+      throw new BadRequestException("Invalid minimum booking amount");
+    const maxRedemptions =
+      input.maxRedemptions === undefined
+        ? (old?.maxRedemptions ?? null)
+        : input.maxRedemptions;
+    const perUserLimit =
+      input.perUserLimit === undefined
+        ? (old?.perUserLimit ?? 1)
+        : input.perUserLimit;
+    const validLimit = (v: number) =>
+      Number.isInteger(v) && v > 0 && v <= 2147483647;
+    if (
+      !validLimit(perUserLimit) ||
+      (maxRedemptions !== null && !validLimit(maxRedemptions))
+    )
+      throw new BadRequestException(
+        "Usage limits must be positive whole numbers",
+      );
+    const discountFunding = input.discountFunding ?? old?.discountFunding ?? "";
+    const share =
+      input.partnerFundingBps === undefined && discountFunding === "SHARED"
+        ? old?.partnerFundingBps
+        : input.partnerFundingBps;
+    if (
+      discountFunding !== "UNCLASSIFIED" ||
+      old?.discountFunding !== "UNCLASSIFIED"
+    )
+      this.validateFunding(discountFunding, share ?? undefined);
+    return {
+      code,
+      startsAt,
+      endsAt,
+      percentOff,
+      amountOffPaise: amount === null ? null : BigInt(amount),
+      minBookingPaise: BigInt(minimum),
+      maxRedemptions,
+      perUserLimit,
+      discountFunding,
+      partnerFundingBps: discountFunding === "SHARED" ? share : null,
+    };
+  }
+
+  async create(input: CouponInput, actorId: string) {
+    const data = await this.values(input);
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.coupon.create({ data });
       await tx.auditEvent.create({
         data: {
           actorId,
           action: "ADMIN_COUPON_CREATED",
           entityType: "COUPON",
           entityId: result.id,
-          afterJson: { code: result.code },
+          afterJson: serialize(result),
         },
       });
-      return result;
+      return serialize(result);
     });
-    return created;
   }
 
-  async update(
-    couponId: string,
-    input: Record<string, unknown>,
-    actorId: string,
-  ) {
-    const existing = await this.prisma.coupon.findUnique({
+  async update(couponId: string, input: Partial<CouponInput>, actorId: string) {
+    const old = await this.prisma.coupon.findUnique({
       where: { id: couponId },
     });
-    if (!existing) throw new NotFoundException("Coupon not found");
-    const data = { ...input } as Record<string, unknown>;
-    const funding = (input.discountFunding ?? existing.discountFunding) as string;
-    const partnerFundingBps = input.partnerFundingBps === undefined
-      ? existing.partnerFundingBps : input.partnerFundingBps as number;
-    this.validateFunding(funding, partnerFundingBps ?? undefined);
-    data.partnerFundingBps = funding === "SHARED" ? partnerFundingBps : null;
-    if (input.startsAt !== undefined)
-      data.startsAt = new Date(input.startsAt as string);
-    if (input.endsAt !== undefined)
-      data.endsAt = new Date(input.endsAt as string);
-    if (input.amountOffPaise !== undefined)
-      data.amountOffPaise =
-        data.amountOffPaise === null
-          ? null
-          : BigInt(data.amountOffPaise as number);
-    const updated = await this.prisma.$transaction(async (tx) => {
+    if (!old) throw new NotFoundException("Coupon not found");
+    const data = await this.values(input, old);
+    return this.prisma.$transaction(async (tx) => {
       const result = await tx.coupon.update({ where: { id: couponId }, data });
       await tx.auditEvent.create({
         data: {
@@ -142,13 +243,12 @@ export class AdminCouponsService {
           action: "ADMIN_COUPON_UPDATED",
           entityType: "COUPON",
           entityId: couponId,
-          beforeJson: { code: existing.code },
-          afterJson: { code: result.code },
+          beforeJson: serialize(old),
+          afterJson: serialize(result),
         },
       });
-      return result;
+      return serialize(result);
     });
-    return updated;
   }
 
   async setStatus(couponId: string, status: CouponStatus, actorId: string) {
@@ -181,10 +281,25 @@ export class AdminCouponsService {
 
   private validateFunding(funding: string, partnerFundingBps?: number) {
     if (!["PLATFORM", "PARTNER", "SHARED"].includes(funding))
-      throw new BadRequestException("Coupon discount funding must be explicitly approved");
-    if (funding === "SHARED" && (!Number.isInteger(partnerFundingBps) || partnerFundingBps! <= 0 || partnerFundingBps! >= 10_000))
-      throw new BadRequestException("Shared funding requires partnerFundingBps between 1 and 9999");
-    if (funding !== "SHARED" && partnerFundingBps !== undefined && partnerFundingBps !== null)
-      throw new BadRequestException("partnerFundingBps is only valid for shared funding");
+      throw new BadRequestException(
+        "Coupon discount funding must be explicitly approved",
+      );
+    if (
+      funding === "SHARED" &&
+      (!Number.isInteger(partnerFundingBps) ||
+        partnerFundingBps! <= 0 ||
+        partnerFundingBps! >= 10_000)
+    )
+      throw new BadRequestException(
+        "Shared funding requires partnerFundingBps between 1 and 9999",
+      );
+    if (
+      funding !== "SHARED" &&
+      partnerFundingBps !== undefined &&
+      partnerFundingBps !== null
+    )
+      throw new BadRequestException(
+        "partnerFundingBps is only valid for shared funding",
+      );
   }
 }

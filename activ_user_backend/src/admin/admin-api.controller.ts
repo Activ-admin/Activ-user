@@ -276,6 +276,12 @@ class UpdateRefundDto {
 }
 
 class CreateCouponDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  minBookingPaise?: number;
+
   @IsString()
   code!: string;
 
@@ -317,6 +323,12 @@ class CreateCouponDto {
 }
 
 class UpdateCouponDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  minBookingPaise?: number;
+
   @IsOptional()
   @IsString()
   code?: string;
@@ -672,6 +684,14 @@ export class AdminApiController {
     return this.coupons.list(query);
   }
 
+  @Get("coupons/:couponId/redemptions")
+  couponHistory(
+    @Param("couponId", ParseUUIDPipe) id: string,
+    @Query() query: PageQuery,
+  ) {
+    return this.coupons.history(id, query);
+  }
+
   @Post("coupons")
   createCoupon(
     @Body() dto: CreateCouponDto,
@@ -686,11 +706,7 @@ export class AdminApiController {
     @Body() dto: UpdateCouponDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.coupons.update(
-      couponId,
-      dto as unknown as Record<string, unknown>,
-      user.id,
-    );
+    return this.coupons.update(couponId, dto, user.id);
   }
 
   @Patch("coupons/:couponId/status")

@@ -38,7 +38,7 @@ class _CouponsScreenState extends State<CouponsScreen> {
       setState(() {
         _coupons = items
             .whereType<Map<String, dynamic>>()
-            .map(_toUiModel)
+            .map(CouponUiModel.fromApi)
             .toList();
         _loading = false;
       });
@@ -50,30 +50,6 @@ class _CouponsScreenState extends State<CouponsScreen> {
         });
       }
     }
-  }
-
-  CouponUiModel _toUiModel(Map<String, dynamic> item) {
-    final percentOff = item['percentOff'];
-    final amountOffPaise = item['amountOffPaise'];
-    final description = percentOff is num
-        ? '$percentOff% off'
-        : (amountOffPaise is String || amountOffPaise is num
-            ? 'Flat \u20B9${_toPaise(amountOffPaise) ~/ 100} off'
-            : 'Offer available');
-    return CouponUiModel(
-      id: item['code']?.toString() ?? '',
-      code: item['code']?.toString() ?? '',
-      description: description,
-      minOrderValue: 0,
-      discountAmount: _toPaise(amountOffPaise) / 100,
-      expiryDate:
-          DateTime.tryParse('${item['endsAt']}') ?? DateTime.now(),
-    );
-  }
-
-  static int _toPaise(dynamic value) {
-    if (value is num) return value.toInt();
-    return int.tryParse('$value') ?? 0;
   }
 
   Future<void> _copyCode(CouponUiModel coupon) async {

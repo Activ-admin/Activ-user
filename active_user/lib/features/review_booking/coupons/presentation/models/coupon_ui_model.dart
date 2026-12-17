@@ -7,6 +7,7 @@ class CouponUiModel {
   final double minOrderValue;
   final double discountAmount;
   final DateTime expiryDate;
+  final int? perUserLimit;
 
   const CouponUiModel({
     required this.id,
@@ -15,7 +16,22 @@ class CouponUiModel {
     required this.minOrderValue,
     required this.discountAmount,
     required this.expiryDate,
+    this.perUserLimit,
   });
+
+  factory CouponUiModel.fromApi(Map<String, dynamic> item) {
+    final code = item['code']?.toString() ?? '';
+    final flat = (int.tryParse('${item['amountOffPaise']}') ?? 0) / 100;
+    return CouponUiModel(
+      id: code,
+      code: code,
+      description: flat > 0 ? 'Flat ${formatInr(flat)} off' : '${item['percentOff']}% off',
+      minOrderValue: (int.tryParse('${item['minBookingPaise']}') ?? 0) / 100,
+      discountAmount: flat,
+      perUserLimit: int.tryParse('${item['perUserLimit']}'),
+      expiryDate: DateTime.tryParse('${item['endsAt']}')?.toLocal() ?? DateTime.now(),
+    );
+  }
 
   bool get isFlatDiscount => discountAmount > 0;
 
@@ -28,7 +44,8 @@ class CouponUiModel {
   }
 
   String get subtitle {
-    if (isFlatDiscount) return 'Save ${formatInr(discountAmount)} with this code';
-    return 'Auto-applied at checkout';
+    return minOrderValue > 0
+        ? 'Minimum booking ${formatInr(minOrderValue)} before fees'
+        : 'No minimum booking amount';
   }
 }

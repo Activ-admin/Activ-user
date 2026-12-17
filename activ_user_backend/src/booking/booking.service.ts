@@ -20,6 +20,33 @@ import {
   FinancialPolicyService,
 } from "./financial-policy.service";
 
+// A live checkout reserves a use until capture, release or expiry.
+// Exclude the current attempt so retrying the same coupon is idempotent.
+function couponUsage(userId: string, attemptId?: string) {
+  const held = {
+    id: attemptId ? { not: attemptId } : undefined,
+    status: { in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING] },
+    expiresAt: { gt: new Date() },
+  };
+  return {
+    _count: { select: { redemptions: true, attempts: { where: held } } },
+    redemptions: { where: { userId }, select: { id: true } },
+    attempts: { where: { ...held, userId }, select: { id: true } },
+  } as const;
+}
+
+function hasRemainingUses(c: {
+  maxRedemptions: number | null;
+  perUserLimit: number;
+  _count: { redemptions: number; attempts: number };
+  redemptions: { id: string }[];
+  attempts: { id: string }[];
+}) {
+  const reserved = c._count.redemptions + c._count.attempts;
+  return (c.maxRedemptions === null || reserved < c.maxRedemptions) &&
+    c.redemptions.length + c.attempts.length < c.perUserLimit;
+}
+
 @Injectable()
 export class BookingService {
   constructor(
@@ -789,6 +816,7 @@ export class BookingService {
   }
 
   async getEligibleCoupons(userId: string, attemptId?: string) {
+    let subtotal: bigint | undefined;
     if (attemptId) {
       const attempt = await this.prisma.bookingAttempt.findFirst({
         where: {
@@ -797,12 +825,14 @@ export class BookingService {
           status: AttemptStatus.HELD,
           expiresAt: { gt: new Date() },
         },
-        select: { id: true },
+        select: { quantity: true, slot: { select: { pricePaise: true } } },
       });
       if (!attempt) throw new NotFoundException("Booking attempt not found");
+      subtotal = attempt.slot.pricePaise * BigInt(attempt.quantity);
     }
     const coupons = await this.prisma.coupon.findMany({
       where: {
+        minBookingPaise: subtotal === undefined ? undefined : { lte: subtotal },
         status: CouponStatus.ACTIVE,
         startsAt: { lte: new Date() },
         endsAt: { gt: new Date() },
@@ -811,11 +841,19 @@ export class BookingService {
         code: true,
         percentOff: true,
         amountOffPaise: true,
+        minBookingPaise: true,
+        perUserLimit: true,
+        maxRedemptions: true,
+        ...couponUsage(userId, attemptId),
         endsAt: true,
       },
     });
-    return coupons.map((coupon) => ({
-      ...coupon,
+    return coupons.filter(hasRemainingUses).map((coupon) => ({
+      code: coupon.code,
+      percentOff: coupon.percentOff,
+      endsAt: coupon.endsAt,
+      minBookingPaise: coupon.minBookingPaise.toString(),
+      perUserLimit: coupon.perUserLimit,
       amountOffPaise: coupon.amountOffPaise?.toString() ?? null,
     }));
   }
@@ -826,6 +864,8 @@ export class BookingService {
     key: string | undefined,
     code: string,
   ) {
+    if (typeof code !== "string" || !code.trim())
+      throw new BadRequestException("Coupon code is required");
     return this.updateCoupon(userId, attemptId, key, code);
   }
 
@@ -1098,20 +1138,22 @@ export class BookingService {
         "UNCLASSIFIED";
       let partnerFundingBps: number | null = null;
       if (code) {
+        // Serialize competing holds for the last available redemption.
+        const normalized = code.trim().toUpperCase();
+        await tx.$queryRaw`SELECT id FROM coupons WHERE code = ${normalized} FOR UPDATE`;
         const coupon = await tx.coupon.findFirst({
           where: {
-            code: code.toUpperCase(),
+            code: normalized,
             status: CouponStatus.ACTIVE,
             startsAt: { lte: new Date() },
             endsAt: { gt: new Date() },
           },
-          include: { redemptions: { where: { userId } } },
+          include: couponUsage(userId, attempt.id),
         });
         if (
           !coupon ||
-          (coupon.maxRedemptions !== null &&
-            coupon.redemptions.length >= coupon.maxRedemptions) ||
-          coupon.redemptions.length >= coupon.perUserLimit ||
+          base < coupon.minBookingPaise ||
+          !hasRemainingUses(coupon) ||
           (coupon.percentOff !== null &&
             (coupon.percentOff <= 0 || coupon.percentOff > 100))
         )
