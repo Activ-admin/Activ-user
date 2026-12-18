@@ -213,11 +213,13 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     final isCompleted = _ticketStatus == BookingTicketStatus.completed;
 
     if (_isLoading) {
-      return AppBackground(child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: const AppHeader(title: 'Venue info'),
-        body: const Center(child: CircularProgressIndicator()),
-      ));
+      return AppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: const AppHeader(title: 'Venue info'),
+          body: const Center(child: CircularProgressIndicator()),
+        ),
+      );
     }
 
     final booking = _booking;
@@ -246,240 +248,253 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     final activityName =
         _firstNonEmpty([activity['name'], facility['activityName']]) ??
         facilityName;
-    final quantity = num.tryParse('${attempt['quantity']}') ?? 1;
+    final quantity =
+        num.tryParse('${booking?['participantCount']}') ??
+        num.tryParse('${attempt['quantity']}') ??
+        1;
+    final resourceQuantity =
+        num.tryParse('${booking?['resourceQuantity']}') ?? 1;
     final amountPaise =
         paymentMap?['amountPaise'] ?? booking?['totalPaise'] ?? 0;
 
     if (_error != null && booking == null) {
-      return AppBackground(child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppHeader(
-          title: _isSuccess ? 'Transaction Successful' : 'Venue info',
-        ),
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Center(
-              child: AppText.small(
-                _error!,
-                color: AppColors.grey99,
-                fontSize: 16,
-                textAlign: TextAlign.center,
+      return AppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppHeader(
+            title: _isSuccess ? 'Transaction Successful' : 'Venue info',
+          ),
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: AppText.small(
+                  _error!,
+                  color: AppColors.grey99,
+                  fontSize: 16,
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           ),
         ),
-      ));
+      );
     }
 
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar:
-          (_isSuccess
-                  ? AppBar(
-                      backgroundColor: AppColors.greenColorLight,
-                      elevation: 0,
-                      automaticallyImplyLeading: false,
-                      titleSpacing: 16,
-                      toolbarHeight: 70,
-                      title: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          GestureDetector(
-                            onTap: () => Navigator.pop(context),
-                            child: SvgPicture.asset(
-                              AppAssets.backArrow,
-                              colorFilter: const ColorFilter.mode(
-                                AppColors.textPrimary,
-                                BlendMode.srcIn,
-                              ),
-                              width: 24,
-                              height: 24,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              AppText.medium(
-                                'Transaction Successful',
-                                color: AppColors.textPrimary,
-                                fontSize: 18,
-                              ),
-                              const SizedBox(height: 2),
-                              AppText.small(
-                                _formatTime(
-                                  paymentMap?['createdAt']?.toString() ??
-                                      booking?['createdAt']?.toString(),
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar:
+            (_isSuccess
+                    ? AppBar(
+                        backgroundColor: AppColors.greenColorLight,
+                        elevation: 0,
+                        automaticallyImplyLeading: false,
+                        titleSpacing: 16,
+                        toolbarHeight: 70,
+                        title: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            GestureDetector(
+                              onTap: () => Navigator.pop(context),
+                              child: SvgPicture.asset(
+                                AppAssets.backArrow,
+                                colorFilter: const ColorFilter.mode(
+                                  AppColors.textPrimary,
+                                  BlendMode.srcIn,
                                 ),
-                                color: AppColors.textPrimary,
-                                fontSize: 14,
+                                width: 24,
+                                height: 24,
                               ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    )
-                  : AppHeader(
-                      title: 'Venue info',
-                      trailing:
-                          (booking != null &&
-                              _ticketStatus != BookingTicketStatus.active &&
-                              _ticketStatus != BookingTicketStatus.completed)
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isCancelled
-                                    ? AppColors.errorRed
-                                    : AppColors.yellowDark,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: AppText.bold(
-                                isCancelled ? 'Cancelled' : 'Rescheduled',
-                                color: isCancelled
-                                    ? Colors.white
-                                    : AppColors.primary,
-                                fontSize: 16,
-                              ),
-                            )
-                          : null,
-                    ))
-              as PreferredSizeWidget?,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_isSuccess) ...[
-                AppText.bold(
-                  'Paid to',
-                  color: AppColors.greyBorder,
-                  fontSize: 18,
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: const BoxDecoration(
-                        color: AppColors.purpleColor,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: AppText.bold(
-                          _initials(venueName),
-                          color: Colors.white,
-                          fontSize: 18,
+                            ),
+                            const SizedBox(width: 16),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AppText.medium(
+                                  'Transaction Successful',
+                                  color: AppColors.textPrimary,
+                                  fontSize: 18,
+                                ),
+                                const SizedBox(height: 2),
+                                AppText.small(
+                                  _formatTime(
+                                    paymentMap?['createdAt']?.toString() ??
+                                        booking?['createdAt']?.toString(),
+                                  ),
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          AppText.bold(
-                            venueName,
-                            color: AppColors.textPrimary,
+                      )
+                    : AppHeader(
+                        title: 'Venue info',
+                        trailing:
+                            (booking != null &&
+                                _ticketStatus != BookingTicketStatus.active &&
+                                _ticketStatus != BookingTicketStatus.completed)
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isCancelled
+                                      ? AppColors.errorRed
+                                      : AppColors.yellowDark,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: AppText.bold(
+                                  isCancelled ? 'Cancelled' : 'Rescheduled',
+                                  color: isCancelled
+                                      ? Colors.white
+                                      : AppColors.primary,
+                                  fontSize: 16,
+                                ),
+                              )
+                            : null,
+                      ))
+                as PreferredSizeWidget?,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_isSuccess) ...[
+                  AppText.bold(
+                    'Paid to',
+                    color: AppColors.greyBorder,
+                    fontSize: 18,
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: const BoxDecoration(
+                          color: AppColors.purpleColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: AppText.bold(
+                            _initials(venueName),
+                            color: Colors.white,
                             fontSize: 18,
                           ),
-                          const SizedBox(height: 2),
-                          AppText.small(
-                            'Booking Confirmed!',
-                            color: AppColors.primary,
-                            fontSize: 14,
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                    AppText.bold(
-                      _formatInr(amountPaise),
-                      color: AppColors.textPrimary,
-                      fontSize: 18,
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AppText.bold(
+                              venueName,
+                              color: AppColors.textPrimary,
+                              fontSize: 18,
+                            ),
+                            const SizedBox(height: 2),
+                            AppText.small(
+                              'Booking Confirmed!',
+                              color: AppColors.primary,
+                              fontSize: 14,
+                            ),
+                          ],
+                        ),
+                      ),
+                      AppText.bold(
+                        _formatInr(amountPaise),
+                        color: AppColors.textPrimary,
+                        fontSize: 18,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                ],
+                BookingTicketCard(
+                  status: _ticketStatus,
+                  date: _formatDate(booking?['startsAt']?.toString()),
+                  venueName: venueName,
+                  address: address,
+                  activity: activityName,
+                  slot:
+                      '${_formatTime(booking?['startsAt']?.toString())} - ${_formatTime(_bookingEndIso())}',
+                  courts: [
+                    resourceQuantity > 1
+                        ? '$resourceQuantity × $facilityName'
+                        : facilityName,
                   ],
+                  type: venueType,
+                  totalPlayers: '$quantity',
+                  amountPaid: _formatInr(amountPaise),
+                  bookingId:
+                      booking?['publicCode']?.toString() ?? (_bookingId ?? ''),
+                  venueAssistant: assistantName,
+                  phoneNo: _formatPhoneLabel(assistantPhone),
+                  onGetDirection: _openDirections,
                 ),
+
+                const SizedBox(height: 24),
+
+                AppButton(
+                  title: isCompleted
+                      ? 'Rate Venue'
+                      : (isCancelled ? 'Track My Refund' : 'Modify Booking'),
+                  onTap: () {
+                    if (isCompleted) {
+                      if (booking == null) return;
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.rateActiv,
+                        arguments: {
+                          'isVenueReview': true,
+                          'bookingId': _bookingId,
+                          'venueName': '$facilityName at $venueName',
+                          'bookingTime': _bookingTimeLabel(),
+                        },
+                      );
+                    } else if (isCancelled) {
+                      _showRefundStatus();
+                    } else if (booking != null) {
+                      ModifyBookingBottomSheet.show(
+                        context,
+                        isRescheduled: isRescheduled,
+                        bookingId: _bookingId,
+                      );
+                    }
+                  },
+                  backgroundColor: AppColors.blackColor2,
+                  textColor: AppColors.primary,
+                  showArrow: true,
+                ),
+
+                const SizedBox(height: 40),
+                AppDivider(verticalPadding: 0),
+                const SizedBox(height: 16),
+
+                VenueShareActions(
+                  isSaved: _isSaved,
+                  onSaveToggle: () {
+                    unawaited(_toggleVenueSave());
+                  },
+                  shareUrl: 'https://activ.app/venue/$facilityName',
+                  shareContent: 'Check out my booking at $venueName!',
+                ),
+
                 const SizedBox(height: 24),
               ],
-              BookingTicketCard(
-                status: _ticketStatus,
-                date: _formatDate(booking?['startsAt']?.toString()),
-                venueName: venueName,
-                address: address,
-                activity: activityName,
-                slot:
-                    '${_formatTime(booking?['startsAt']?.toString())} - ${_formatTime(slot['endsAt']?.toString())}',
-                courts: [facilityName],
-                type: venueType,
-                totalPlayers: '$quantity',
-                amountPaid: _formatInr(amountPaise),
-                bookingId:
-                    booking?['publicCode']?.toString() ?? (_bookingId ?? ''),
-                venueAssistant: assistantName,
-                phoneNo: _formatPhoneLabel(assistantPhone),
-                onGetDirection: _openDirections,
-              ),
-
-              const SizedBox(height: 24),
-
-              AppButton(
-                title: isCompleted
-                    ? 'Rate Venue'
-                    : (isCancelled ? 'Track My Refund' : 'Modify Booking'),
-                onTap: () {
-                  if (isCompleted) {
-                    if (booking == null) return;
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.rateActiv,
-                      arguments: {
-                        'isVenueReview': true,
-                        'bookingId': _bookingId,
-                        'venueName': '$facilityName at $venueName',
-                        'bookingTime': _bookingTimeLabel(),
-                      },
-                    );
-                  } else if (isCancelled) {
-                    _showRefundStatus();
-                  } else if (booking != null) {
-                    ModifyBookingBottomSheet.show(
-                      context,
-                      isRescheduled: isRescheduled,
-                      bookingId: _bookingId,
-                    );
-                  }
-                },
-                backgroundColor: AppColors.blackColor2,
-                textColor: AppColors.primary,
-                showArrow: true,
-              ),
-
-              const SizedBox(height: 40),
-              AppDivider(verticalPadding: 0),
-              const SizedBox(height: 16),
-
-              VenueShareActions(
-                isSaved: _isSaved,
-                onSaveToggle: () {
-                  unawaited(_toggleVenueSave());
-                },
-                shareUrl: 'https://activ.app/venue/$facilityName',
-                shareContent: 'Check out my booking at $venueName!',
-              ),
-
-              const SizedBox(height: 24),
-            ],
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 
   String _venueAddress(
@@ -624,15 +639,26 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
   String _bookingTimeLabel() {
     final startsAt = _booking?['startsAt']?.toString();
-    final slot = (_booking?['slot'] as Map<String, dynamic>?) ?? {};
     final start = DateTime.tryParse(startsAt ?? '');
-    final end = DateTime.tryParse(slot['endsAt']?.toString() ?? '');
+    final end = DateTime.tryParse(_bookingEndIso() ?? '');
     if (start == null) return '';
     final day = DateFormat('EEEE, d MMMM yyyy').format(toIndiaTime(start));
     final time =
         '${DateFormat('h:mm a').format(toIndiaTime(start))} - '
         '${end == null ? '' : DateFormat('h:mm a').format(toIndiaTime(end))}';
     return '$day, $time';
+  }
+
+  String? _bookingEndIso() {
+    final allocations = (_booking?['allocations'] as List?) ?? const [];
+    if (allocations.isNotEmpty) {
+      final last = allocations.last as Map<String, dynamic>?;
+      final allocationSlot = last?['slot'] as Map<String, dynamic>?;
+      final end = allocationSlot?['endsAt']?.toString();
+      if (end != null) return end;
+    }
+    final slot = (_booking?['slot'] as Map<String, dynamic>?) ?? {};
+    return slot['endsAt']?.toString();
   }
 
   String _initials(String name) {

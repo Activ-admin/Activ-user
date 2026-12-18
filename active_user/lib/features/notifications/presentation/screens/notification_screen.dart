@@ -100,8 +100,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
           _syncUnreadState(state.notifications);
         }
 
-        final hasUnread = state.notifications.any((e) => !e.isRead);
-
         return AppBackground(child: Scaffold(
           backgroundColor: Colors.transparent,
           appBar: const AppHeader(

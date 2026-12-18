@@ -167,6 +167,78 @@ describe("PaymentsService evidence invariants", () => {
       }),
     );
   });
+
+  it("confirms every allocation but emits one booking-level confirmation and financial event", async () => {
+    const tx: any = {
+      payment: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "payment",
+          bookingId: "booking",
+          providerOrderId: "order",
+          providerPaymentId: null,
+          status: PaymentStatus.CREATED,
+          amountPaise: 22_000n,
+          currency: "INR",
+          booking: {
+            userId: "user",
+            slotId: "slot-1",
+            attemptId: "attempt",
+            status: "PENDING_PAYMENT",
+            totalPaise: 22_000n,
+            financialSnapshot: { schemaVersion: 2, total: 22_000 },
+          },
+        }),
+        update: jest.fn().mockResolvedValue({ id: "payment", status: PaymentStatus.CAPTURED }),
+      },
+      bookingAllocation: {
+        findMany: jest.fn().mockResolvedValue([
+          { slotId: "slot-1", inventoryQuantity: 2, sortOrder: 0 },
+          { slotId: "slot-2", inventoryQuantity: 2, sortOrder: 1 },
+        ]),
+      },
+      bookingAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: "attempt", couponId: null }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      slot: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: "slot-1", capacity: 4, bookedQuantity: 0 },
+          { id: "slot-2", capacity: 4, bookedQuantity: 0 },
+        ]),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      booking: { update: jest.fn().mockResolvedValue({}) },
+      outboxEvent: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    };
+    const prisma = { $transaction: jest.fn(async (callback: any) => callback(tx)) };
+
+    await (serviceWith(prisma) as any).settleCapturedRazorpayPayment(
+      "user",
+      "payment",
+      {
+        id: "gateway-payment",
+        order_id: "order",
+        status: "captured",
+        captured: true,
+        amount: 22_000,
+        currency: "INR",
+        created_at: 1_796_428_800,
+      },
+    );
+
+    expect(tx.slot.update).toHaveBeenCalledTimes(2);
+    expect(tx.outboxEvent.create).toHaveBeenCalledTimes(1);
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith({
+      data: {
+        type: "BOOKING_CONFIRMED",
+        aggregateId: "booking",
+        payload: { bookingId: "booking", userId: "user" },
+      },
+    });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("PaymentsService durable webhook claims", () => {

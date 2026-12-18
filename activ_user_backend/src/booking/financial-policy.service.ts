@@ -1,10 +1,12 @@
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import {
   FinancialPolicyRevision,
   FinancialPolicyScope,
   FinancialPolicyType,
   Prisma,
 } from "@prisma/client";
+import { partnerPolicyScopeApproved } from "./financial-policy-config";
 
 export type AppliedFinancialPolicy = Pick<
   FinancialPolicyRevision,
@@ -112,6 +114,8 @@ export function buildFinancialQuote(
 
 @Injectable()
 export class FinancialPolicyService {
+  constructor(@Optional() private readonly config?: ConfigService) {}
+
   async resolveForVenue(
     tx: Prisma.TransactionClient,
     venueId: string,
@@ -140,9 +144,14 @@ export class FinancialPolicyService {
       effectiveFrom: { lte: at },
       OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }],
     } satisfies Prisma.FinancialPolicyRevisionWhereInput;
+    const partnerScopeEnabled = partnerPolicyScopeApproved(
+      this.config?.get<string>("FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED"),
+    );
     const targets = [
       { scope: FinancialPolicyScope.VENUE, venueId },
-      { scope: FinancialPolicyScope.PARTNER, partnerId },
+      ...(partnerScopeEnabled
+        ? [{ scope: FinancialPolicyScope.PARTNER, partnerId }]
+        : []),
       ...(location ? [{
         scope: FinancialPolicyScope.CITY,
         countryCode: normalizeLocationPart(location.countryCode),

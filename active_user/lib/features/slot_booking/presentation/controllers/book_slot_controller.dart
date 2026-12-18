@@ -8,6 +8,7 @@ import 'package:activ_user_app/core/utils/india_time.dart';
 
 class BookSlotController extends Notifier<BookSlotState> {
   int _loadVersion = 0;
+  Future<Map<String, dynamic>>? _attemptInFlight;
 
   @override
   BookSlotState build() {
@@ -23,6 +24,107 @@ class BookSlotController extends Notifier<BookSlotState> {
   int get selectedDurationMinutes => state.selectedDurationMinutes;
   List<String> get selectedCourtIds => state.selectedCourtIds;
   int get playerCount => state.playerCount;
+  int get resourceQuantity => state.resourceQuantity;
+
+  Map<String, dynamic>? get selectedBookingConfig {
+    final slotId = selectedSlotId;
+    Map<String, dynamic>? slot;
+    for (final item in state.availability) {
+      final starts = DateTime.tryParse('${item['startsAt']}');
+      final matchesSelectedTime =
+          state.selectedStartTime == null ||
+          (starts != null && toIndiaTime(starts) == state.selectedStartTime);
+      if ((slotId != null && item['slotId']?.toString() == slotId) ||
+          (slotId == null &&
+              matchesSelectedTime &&
+              _matchesActivity(item) &&
+              item['bookingConfig'] is Map<String, dynamic>)) {
+        slot = item;
+        break;
+      }
+    }
+    return slot?['bookingConfig'] is Map<String, dynamic>
+        ? slot!['bookingConfig'] as Map<String, dynamic>
+        : null;
+  }
+
+  Map<String, dynamic>? get _selectedAvailabilityItem {
+    final slotId = selectedSlotId;
+    if (slotId == null) return null;
+    for (final item in state.availability) {
+      if (item['slotId']?.toString() == slotId) return item;
+    }
+    return null;
+  }
+
+  int get minPlayerCount => selectedBookingConfig == null
+      ? 1
+      : _toInt(selectedBookingConfig?['minParticipants']).clamp(1, 1000000);
+  int get maxPlayerCount {
+    final config = selectedBookingConfig;
+    if (config == null) return 30;
+    var maximum = _toInt(
+      config['maxParticipants'],
+    ).clamp(minPlayerCount, 1000000);
+    final perResource = _toInt(config['maxParticipantsPerResource']);
+    if (perResource > 0) {
+      maximum = maximum.clamp(
+        minPlayerCount,
+        perResource * state.resourceQuantity,
+      );
+    }
+    if (config['inventoryType'] == 'PARTICIPANT') {
+      final byDuration =
+          _selectedAvailabilityItem?['maxBookableQuantityByDuration'];
+      final available = byDuration is Map
+          ? _toInt(byDuration['${state.selectedDurationMinutes}'])
+          : _toInt(_selectedAvailabilityItem?['availableParticipantQuantity']);
+      if (available > 0) {
+        maximum = maximum.clamp(minPlayerCount, available);
+      }
+    }
+    return maximum;
+  }
+
+  int get minResourceQuantity => selectedBookingConfig == null
+      ? 1
+      : _toInt(selectedBookingConfig?['minResourceQuantity']).clamp(1, 1000000);
+  int get maxResourceQuantity {
+    final config = selectedBookingConfig;
+    if (config == null) return 1;
+    var maximum = _toInt(
+      config['maxResourceQuantity'],
+    ).clamp(minResourceQuantity, 1000000);
+    if (config['inventoryType'] == 'RESOURCE') {
+      final byDuration =
+          _selectedAvailabilityItem?['maxBookableQuantityByDuration'];
+      final available = byDuration is Map
+          ? _toInt(byDuration['${state.selectedDurationMinutes}'])
+          : _toInt(_selectedAvailabilityItem?['availableResourceQuantity']);
+      if (available > 0) {
+        maximum = maximum.clamp(minResourceQuantity, available);
+      }
+    }
+    return maximum;
+  }
+
+  String get resourceLabel =>
+      selectedBookingConfig?['resourceLabelPlural']?.toString() ?? 'Courts';
+  String get resourceLabelSingular =>
+      selectedBookingConfig?['resourceLabelSingular']?.toString() ?? 'Court';
+
+  int? get selectedPreviewSubtotalPaise {
+    final item = _selectedAvailabilityItem;
+    final config = selectedBookingConfig;
+    final previews = item?['previewSubtotalPaiseByDuration'];
+    if (config == null || previews is! Map) return null;
+    final minimumPreview = _toInt(previews['${state.selectedDurationMinutes}']);
+    if (minimumPreview <= 0) return null;
+    if (config['chargeModel'] == 'PER_PERSON') {
+      return minimumPreview ~/ minPlayerCount * state.playerCount;
+    }
+    return minimumPreview ~/ minResourceQuantity * state.resourceQuantity;
+  }
 
   Future<void> loadAvailability(String venueId, DateTime date) async {
     final loadVersion = ++_loadVersion;
@@ -191,11 +293,17 @@ class BookSlotController extends Notifier<BookSlotState> {
   }
 
   void selectDuration(int minutes) {
-    state = state.copyWith(
-      selectedDurationMinutes: minutes,
-      clearStartTime: true,
-      clearCourtIds: true,
-    );
+    assert(availableDurationsForSelection.contains(minutes));
+    state = state.copyWith(selectedDurationMinutes: minutes);
+    if (selectedSlotId != null) {
+      state = state.copyWith(
+        playerCount: state.playerCount.clamp(minPlayerCount, maxPlayerCount),
+        resourceQuantity: state.resourceQuantity.clamp(
+          minResourceQuantity,
+          maxResourceQuantity,
+        ),
+      );
+    }
   }
 
   void selectStartTime(DateTime startTime) {
@@ -214,12 +322,75 @@ class BookSlotController extends Notifier<BookSlotState> {
 
   void selectCourt(String courtId) {
     state = state.copyWith(selectedCourtIds: [courtId]);
+    state = state.copyWith(
+      playerCount: state.playerCount.clamp(minPlayerCount, maxPlayerCount),
+      resourceQuantity: state.resourceQuantity.clamp(
+        minResourceQuantity,
+        maxResourceQuantity,
+      ),
+    );
   }
 
   void updatePlayerCount(int count) {
-    if (count > 0) {
+    if (count >= minPlayerCount && count <= maxPlayerCount) {
       state = state.copyWith(playerCount: count);
     }
+  }
+
+  void updateResourceQuantity(int count) {
+    if (count >= minResourceQuantity && count <= maxResourceQuantity) {
+      state = state.copyWith(resourceQuantity: count);
+      if (state.playerCount > maxPlayerCount) {
+        state = state.copyWith(playerCount: maxPlayerCount);
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> createBookingAttempt() async {
+    final pending = _attemptInFlight;
+    if (pending != null) return pending;
+    final slotId = selectedSlotId;
+    if (slotId == null) throw StateError('No slot selected');
+    final selected = state.availability.firstWhere(
+      (item) => item['slotId']?.toString() == slotId,
+    );
+    final config = selected['bookingConfig'];
+    final serviceId = selected['serviceId']?.toString();
+    final request = config is Map<String, dynamic> && serviceId != null
+        ? ActivApiClient.instance.createDynamicBookingAttempt(
+            serviceId: serviceId,
+            startSlotId: slotId,
+            durationMinutes: state.selectedDurationMinutes,
+            participantCount: state.playerCount,
+            resourceQuantity: state.resourceQuantity,
+            configVersion: _toInt(config['version']),
+          )
+        : ActivApiClient.instance.createBookingAttempt(slotId, 1);
+    _attemptInFlight = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_attemptInFlight, request)) _attemptInFlight = null;
+    }
+  }
+
+  Future<Map<String, dynamic>> rescheduleBooking(String bookingId) {
+    final slotId = selectedSlotId;
+    if (slotId == null) throw StateError('No slot selected');
+    final selected = state.availability.firstWhere(
+      (item) => item['slotId']?.toString() == slotId,
+    );
+    final config = selected['bookingConfig'];
+    final serviceId = selected['serviceId']?.toString();
+    if (config is Map<String, dynamic> && serviceId != null) {
+      return ActivApiClient.instance.rescheduleDynamicBooking(
+        bookingId: bookingId,
+        serviceId: serviceId,
+        startSlotId: slotId,
+        configVersion: _toInt(config['version']),
+      );
+    }
+    return ActivApiClient.instance.rescheduleBooking(bookingId, slotId);
   }
 
   List<DateTime> getAvailableStartTimes({int? requiredPricePaise}) {
@@ -323,6 +494,11 @@ class BookSlotController extends Notifier<BookSlotState> {
     for (final item in state.availability) {
       if (!_isBookable(item)) continue;
       if (!_matchesActivity(item)) continue;
+      final configured = item['validDurationMinutes'];
+      if (configured is List) {
+        durations.addAll(configured.map(_toInt).where((value) => value > 0));
+        continue;
+      }
       final starts = DateTime.tryParse('${item['startsAt']}');
       final ends = DateTime.tryParse('${item['endsAt']}');
       if (starts != null && ends != null) {
@@ -330,6 +506,33 @@ class BookSlotController extends Notifier<BookSlotState> {
       }
     }
     return durations.toList()..sort();
+  }
+
+  List<int> get availableDurationsForSelection {
+    final selected = state.selectedStartTime;
+    if (selected == null) return availableDurations;
+
+    final durations = <int>{};
+    for (final item in state.availability) {
+      final starts = DateTime.tryParse('${item['startsAt']}');
+      if (starts == null ||
+          toIndiaTime(starts) != selected ||
+          !_isBookable(item) ||
+          !_matchesActivity(item)) {
+        continue;
+      }
+      if (selectedSlotId != null &&
+          item['slotId']?.toString() != selectedSlotId) {
+        continue;
+      }
+      final configured = item['validDurationMinutes'];
+      if (configured is List) {
+        durations.addAll(configured.map(_toInt).where((value) => value > 0));
+      }
+    }
+    return durations.isEmpty
+        ? availableDurations
+        : (durations.toList()..sort());
   }
 
   bool _matchesActivity(Map<String, dynamic> slot) {
@@ -358,6 +561,10 @@ class BookSlotController extends Notifier<BookSlotState> {
   }
 
   bool _matchesDuration(Map<String, dynamic> slot) {
+    final configured = slot['validDurationMinutes'];
+    if (configured is List) {
+      return configured.map(_toInt).contains(state.selectedDurationMinutes);
+    }
     final starts = DateTime.tryParse('${slot['startsAt']}');
     final ends = DateTime.tryParse('${slot['endsAt']}');
     if (starts == null || ends == null) return true;
@@ -395,6 +602,17 @@ class BookSlotController extends Notifier<BookSlotState> {
   }
 
   static int? _slotDurationMinutes(List<Map<String, dynamic>> slots) {
+    final configured =
+        slots
+            .expand(
+              (item) => item['validDurationMinutes'] is List
+                  ? (item['validDurationMinutes'] as List).map(_toInt)
+                  : const <int>[],
+            )
+            .where((value) => value > 0)
+            .toList()
+          ..sort();
+    if (configured.isNotEmpty) return configured.first;
     for (final item in slots) {
       final starts = DateTime.tryParse('${item['startsAt']}');
       final ends = DateTime.tryParse('${item['endsAt']}');

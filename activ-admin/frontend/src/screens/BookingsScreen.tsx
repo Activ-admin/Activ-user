@@ -227,6 +227,11 @@ function BookingDetailsPanel({
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [refundMessage, setRefundMessage] = useState<string | null>(null);
   const slot = booking.slot;
+  const allocations = booking.allocations || [];
+  const firstAllocation = allocations[0]?.slot;
+  const finalAllocation = allocations[allocations.length - 1]?.slot;
+  const bookingStart = firstAllocation?.startsAt ?? slot?.startsAt ?? booking.startsAt;
+  const bookingEnd = finalAllocation?.endsAt ?? slot?.endsAt;
   const facility = slot?.facility;
   const venue = facility?.venue;
   const profile = venue?.partnerProfile;
@@ -351,8 +356,13 @@ function BookingDetailsPanel({
 
       <div className="user-summary-grid booking-summary">
         <SummaryCard label="Total Amount" value={formatMoney(booking.totalPaise)} />
+<<<<<<< Updated upstream
         <SummaryCard label="Payment Status" value={payment?.status?.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (char: string) => char.toUpperCase()) || empty} />
         <SummaryCard label="Duration" value={minutesBetween(slot?.startsAt, slot?.endsAt)} />
+=======
+        <SummaryCard label="Payment Status" value={payment?.status || empty} />
+        <SummaryCard label="Duration" value={booking.durationMinutes ? `${booking.durationMinutes} min` : minutesBetween(bookingStart, bookingEnd)} />
+>>>>>>> Stashed changes
         <SummaryCard label="Status" value={booking.status || empty} />
       </div>
 
@@ -367,6 +377,12 @@ function BookingDetailsPanel({
             ['Booking attempt ID', booking.attempt?.id],
             ['Attempt status', booking.attempt?.status],
             ['Quantity / guests', booking.attempt?.quantity],
+            ['Participants', booking.participantCount],
+            ['Resource quantity', booking.resourceQuantity],
+            ['Occurrence quantity', booking.occurrenceQuantity],
+            ['Charge model', booking.chargeModelSnapshot],
+            ['Pricing basis', booking.pricingBasisSnapshot],
+            ['Booking config version', booking.bookingConfigVersion],
             ['Reschedule count', booking.rescheduleCount],
             ['Created at', formatDateTime(booking.createdAt)],
             ['Updated at', formatDateTime(booking.updatedAt)],
@@ -416,10 +432,11 @@ function BookingDetailsPanel({
         <DetailGrid
           items={[
             ['Booking date', formatDateTime(booking.startsAt)],
-            ['Start date/time', formatDateTime(booking.startsAt)],
-            ['Slot start', formatDateTime(slot?.startsAt)],
-            ['Slot end', formatDateTime(slot?.endsAt)],
-            ['Duration', minutesBetween(slot?.startsAt, slot?.endsAt)],
+            ['Start date/time', formatDateTime(bookingStart)],
+            ['Final end date/time', formatDateTime(bookingEnd)],
+            ['Primary slot start', formatDateTime(slot?.startsAt)],
+            ['Primary slot end', formatDateTime(slot?.endsAt)],
+            ['Duration', booking.durationMinutes ? `${booking.durationMinutes} min` : minutesBetween(bookingStart, bookingEnd)],
             ['Slot status', slot?.status],
             ['Slot capacity', slot?.capacity],
             ['Booked quantity', slot?.bookedQuantity],
@@ -427,6 +444,18 @@ function BookingDetailsPanel({
             ['Timezone', empty],
           ]}
         />
+        {allocations.length > 0 && (
+          <div className="compact-list">
+            {allocations.map((allocation: any, index: number) => (
+              <div className="compact-list-item" key={allocation.id}>
+                <div>
+                  <strong>Interval {index + 1}: {formatDateTime(allocation.slot?.startsAt)} – {formatDateTime(allocation.slot?.endsAt)}</strong>
+                  <span>{allocation.slot?.id} / inventory {allocation.inventoryQuantity} / {formatMoney(allocation.unitPricePaise)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="user-detail-section">

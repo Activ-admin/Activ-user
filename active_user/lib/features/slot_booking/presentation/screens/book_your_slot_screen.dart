@@ -45,6 +45,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
   String _selectedPeriod = 'Morning';
   String _selectedVenueType = 'Out-door';
   String _selectedTurfType = '6 vs 6 Turf';
+  bool _isContinuing = false;
 
   @override
   void initState() {
@@ -66,8 +67,9 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
     final state = ref.watch(bookSlotControllerProvider);
     final controller = ref.read(bookSlotControllerProvider.notifier);
 
-    final requiredPricePaise =
-        widget.isRescheduling ? widget.requiredPricePaise : null;
+    final requiredPricePaise = widget.isRescheduling
+        ? widget.requiredPricePaise
+        : null;
     final availableSlots = controller.getAvailableStartTimes(
       requiredPricePaise: requiredPricePaise,
     );
@@ -83,6 +85,10 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
       );
       bottomTimeString =
           '${DateFormat('h').format(state.selectedStartTime!)} - ${DateFormat('h a').format(end)}';
+      final preview = controller.selectedPreviewSubtotalPaise;
+      if (!widget.isRescheduling && preview != null) {
+        bottomTimeString += ' • Est. ₹${(preview / 100).toStringAsFixed(2)}';
+      }
     }
 
     // Filter slots based on selected period
@@ -99,230 +105,307 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
       endHour = 23; // Night: 8 PM - 11:59 PM
     }
 
-    final List<DateTime> periodSlots =
-        controller.getSlotTimesForPeriod(
-          startHour: startHour,
-          endHour: endHour,
-          selectedDate: state.selectedDate,
-          requiredPricePaise: requiredPricePaise,
-        );
+    final List<DateTime> periodSlots = controller.getSlotTimesForPeriod(
+      startHour: startHour,
+      endHour: endHour,
+      selectedDate: state.selectedDate,
+      requiredPricePaise: requiredPricePaise,
+    );
 
-    if (state.isLoading) return AppBackground(child: const Scaffold(backgroundColor: Colors.transparent,body: Center(child: CircularProgressIndicator())));
-    if (state.errorMessage != null) return AppBackground(child: Scaffold(backgroundColor: Colors.transparent,appBar: const AppHeader(title: 'Book Your Slot'), body: Center(child: AppText(state.errorMessage!, color: Colors.redAccent, textAlign: TextAlign.center))));
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppHeader(
-        title: widget.isRescheduling ? 'Select New Slot' : 'Book Your Slot',
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16.0,
-                vertical: 32.0,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DateFilterList(
-                    selectedDate: state.selectedDate,
-                    onDateSelected: controller.selectDate,
-                  ),
-
-                  if (widget.isRescheduling) ...[
-                    const SizedBox(height: 32),
-                    AppText.bold(
-                      'Select an available slot',
-                      color: AppColors.primary,
-                      fontSize: 18,
-                    ),
-                    const SizedBox(height: 8),
-                    AppText.small(
-                      'Choose an available time slot for rescheduling.',
-                      color: AppColors.textPrimary,
-                      fontSize: 14,
-                    ),
-                    const SizedBox(height: 16),
-                  ] else ...[
-                    const SizedBox(height: 40),
-                    BookingActivitySelector(
-                      activities: controller.activityNames,
-                      selectedActivity: state.selectedActivity,
-                      onActivitySelected: controller.selectActivity,
-                    ),
-
-                    const AppDivider(),
-
-                    VenueTypeSelector(
-                      venueTypes: const ['In-door', 'Out-door'],
-                      selectedVenueType: _selectedVenueType,
-                      onVenueSelected: (venueType) {
-                        setState(() {
-                          _selectedVenueType = venueType;
-                        });
-                      },
-                      turfTypes: const ['6 vs 6 Turf', '8 vs 8 Turf'],
-                      selectedTurfType: _selectedTurfType,
-                      onTurfSelected: (turfType) {
-                        setState(() {
-                          _selectedTurfType = turfType;
-                        });
-                      },
+    if (state.isLoading) {
+      return AppBackground(
+        child: const Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+    if (state.errorMessage != null) {
+      return AppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: const AppHeader(title: 'Book Your Slot'),
+          body: Center(
+            child: AppText(
+              state.errorMessage!,
+              color: Colors.redAccent,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppHeader(
+          title: widget.isRescheduling ? 'Select New Slot' : 'Book Your Slot',
+        ),
+        body: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 32.0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DateFilterList(
+                      selectedDate: state.selectedDate,
+                      onDateSelected: controller.selectDate,
                     ),
 
-                    const AppDivider(),
+                    if (widget.isRescheduling) ...[
+                      const SizedBox(height: 32),
+                      AppText.bold(
+                        'Select an available slot',
+                        color: AppColors.primary,
+                        fontSize: 18,
+                      ),
+                      const SizedBox(height: 8),
+                      AppText.small(
+                        'Choose an available time slot for rescheduling.',
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                      ),
+                      const SizedBox(height: 16),
+                    ] else ...[
+                      const SizedBox(height: 40),
+                      BookingActivitySelector(
+                        activities: controller.activityNames,
+                        selectedActivity: state.selectedActivity,
+                        onActivitySelected: controller.selectActivity,
+                      ),
 
-                    BookingDurationSelector(
-                      durations: controller.availableDurations.isEmpty
-                          ? [state.selectedDurationMinutes]
-                          : controller.availableDurations,
-                      selectedDuration: state.selectedDurationMinutes,
-                      onDurationSelected: controller.selectDuration,
+                      const AppDivider(),
+
+                      VenueTypeSelector(
+                        venueTypes: const ['In-door', 'Out-door'],
+                        selectedVenueType: _selectedVenueType,
+                        onVenueSelected: (venueType) {
+                          setState(() {
+                            _selectedVenueType = venueType;
+                          });
+                        },
+                        turfTypes: const ['6 vs 6 Turf', '8 vs 8 Turf'],
+                        selectedTurfType: _selectedTurfType,
+                        onTurfSelected: (turfType) {
+                          setState(() {
+                            _selectedTurfType = turfType;
+                          });
+                        },
+                      ),
+
+                      const AppDivider(),
+
+                      BookingDurationSelector(
+                        durations:
+                            controller.availableDurationsForSelection.isEmpty
+                            ? [state.selectedDurationMinutes]
+                            : controller.availableDurationsForSelection,
+                        selectedDuration: state.selectedDurationMinutes,
+                        onDurationSelected: controller.selectDuration,
+                      ),
+
+                      const SizedBox(height: 16),
+                    ],
+
+                    SlotPeriodTabs(
+                      selectedPeriod: _selectedPeriod,
+                      onPeriodSelected: (p) =>
+                          setState(() => _selectedPeriod = p),
                     ),
 
-                    const SizedBox(height: 16),
-                  ],
-
-                  SlotPeriodTabs(
-                    selectedPeriod: _selectedPeriod,
-                    onPeriodSelected: (p) =>
-                        setState(() => _selectedPeriod = p),
-                  ),
-
-                  const SizedBox(height: 24),
-                  TimeSlotGrid(
-                    availableSlots: availableSlots,
-                    allSlots: periodSlots,
-                    selectedSlot: state.selectedStartTime,
-                    durationMinutes: state.selectedDurationMinutes,
-                    requiredPricePaise: requiredPricePaise,
-                    onSlotSelected: (slot) {
+                    const SizedBox(height: 24),
+                    TimeSlotGrid(
+                      availableSlots: availableSlots,
+                      allSlots: periodSlots,
+                      selectedSlot: state.selectedStartTime,
+                      durationMinutes: state.selectedDurationMinutes,
+                      requiredPricePaise: requiredPricePaise,
+                      onSlotSelected: (slot) {
                         controller.selectStartTime(slot);
                         if (widget.isRescheduling) {
-                          final courts = controller.getAvailableCourtsForSelectedTime(
-                            requiredPricePaise: requiredPricePaise,
-                          );
+                          final courts = controller
+                              .getAvailableCourtsForSelectedTime(
+                                requiredPricePaise: requiredPricePaise,
+                              );
                           if (courts.isNotEmpty) {
                             controller.selectCourt(courts.first.id);
                           }
                         }
                       },
-                  ),
+                    ),
 
-                  if (!widget.isRescheduling) ...[
-                    CourtSelectionList(
-                      availableCourts: availableCourts,
-                      selectedCourtIds: state.selectedCourtIds,
-                      onCourtSelected: controller.selectCourt,
-                    ),
-                    const AppDivider(),
-                    const BookingUserDetailsCard(),
-                    const SizedBox(height: 40),
-                    PlayerCountSelector(
-                      selectedCount: state.playerCount,
-                      onCountSelected: controller.updatePlayerCount,
-                    ),
-                    const SizedBox(height: 24),
-                  ] else ...[
-                    const SizedBox(
-                      height: 24,
-                    ), // Extra padding at bottom for reschedule
+                    if (!widget.isRescheduling) ...[
+                      CourtSelectionList(
+                        availableCourts: availableCourts,
+                        selectedCourtIds: state.selectedCourtIds,
+                        onCourtSelected: controller.selectCourt,
+                        resourceLabelPlural: controller.resourceLabel,
+                      ),
+                      const AppDivider(),
+                      const BookingUserDetailsCard(),
+                      const SizedBox(height: 40),
+                      PlayerCountSelector(
+                        selectedCount: state.playerCount,
+                        onCountSelected: controller.updatePlayerCount,
+                        minCount: controller.minPlayerCount,
+                        maxCount: controller.maxPlayerCount,
+                      ),
+                      if (controller.maxResourceQuantity > 1) ...[
+                        const SizedBox(height: 24),
+                        PlayerCountSelector(
+                          selectedCount: state.resourceQuantity,
+                          onCountSelected: controller.updateResourceQuantity,
+                          minCount: controller.minResourceQuantity,
+                          maxCount: controller.maxResourceQuantity,
+                          title: 'How many ${controller.resourceLabel}?',
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                    ] else ...[
+                      const SizedBox(
+                        height: 24,
+                      ), // Extra padding at bottom for reschedule
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
 
-          // Bottom Summary Bar
-          AppBottomActionRow(
-            title: widget.isRescheduling
-                ? (state.selectedStartTime != null ? 'Slot Selected' : 'Select a Slot')
-                : '${state.selectedCourtIds.length} Court${state.selectedCourtIds.length > 1 ? 's' : ''} Selected',
-            subtitle: bottomTimeString.isNotEmpty ? bottomTimeString : null,
-            actionTitle: 'Continue',
-            onActionTap:
-                (widget.isRescheduling
-                    ? state.selectedStartTime != null
-                    : state.selectedCourtIds.isNotEmpty)
-                ? () async {
-                    if (widget.isRescheduling) {
-                      // Handle reschedule continuation
-                      final selectedTime = state.selectedStartTime;
-                      final slotId = controller.selectedSlotId;
-                      if (widget.bookingId == null ||
-                          selectedTime == null ||
-                          slotId == null) {
-                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Booking or slot information is missing.')));
-                        return;
-                      }
-                      final courtName = _currentCourtName(availableCourts, slotId);
-                      final end = selectedTime.add(
-                        Duration(minutes: state.selectedDurationMinutes),
-                      );
-                      final neu = RescheduleSummary(
-                        venue: controller.venueName ?? 'ACTIV Venue',
-                        date: DateFormat('EEEE, dd MMMM yyyy').format(selectedTime),
-                        court: courtName,
-                        time: '${DateFormat('h:mm a').format(selectedTime)} - ${DateFormat('h:mm a').format(end)}',
-                      );
-                      final confirmed = await showConfirmRescheduleBottomSheet(
-                        context,
-                        current: widget.currentReschedule ??
-                            RescheduleSummary(
-                              venue: controller.venueName ?? 'ACTIV Venue',
-                              date: DateFormat('EEEE, dd MMMM yyyy').format(selectedTime),
-                              court: courtName,
-                              time: 'Currently booked slot',
-                            ),
-                        neu: neu,
-                      );
-                      if (confirmed == true) {
-                        try {
-                          await ActivApiClient.instance.rescheduleBooking(widget.bookingId!, slotId);
-                        } on ActivApiException catch (error) {
-                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
-                          return;
-                        }
-                        if (context.mounted) {
-                          showSuccessBottomSheet(
-                            context: context,
-                            title: 'Reschedule Successful',
-                            subtitle: 'Your Court is reserved. Get ready to\nplay your best game yet.',
-                            topPillText: 'Successful',
-                            primaryButtonText: 'View Booking Details',
-                            onPrimaryButtonTap: () {
-                              Navigator.of(context).popUntil((route) => route.isFirst);
-                              Navigator.pushNamed(
+            // Bottom Summary Bar
+            AppBottomActionRow(
+              title: widget.isRescheduling
+                  ? (state.selectedStartTime != null
+                        ? 'Slot Selected'
+                        : 'Select a Slot')
+                  : '${state.resourceQuantity} ${state.resourceQuantity == 1 ? controller.resourceLabelSingular : controller.resourceLabel} Selected',
+              subtitle: bottomTimeString.isNotEmpty ? bottomTimeString : null,
+              actionTitle: _isContinuing ? 'Please wait' : 'Continue',
+              onActionTap:
+                  !_isContinuing &&
+                      (widget.isRescheduling
+                          ? state.selectedStartTime != null
+                          : state.selectedCourtIds.isNotEmpty)
+                  ? () async {
+                      setState(() => _isContinuing = true);
+                      try {
+                        if (widget.isRescheduling) {
+                          // Handle reschedule continuation
+                          final selectedTime = state.selectedStartTime;
+                          final slotId = controller.selectedSlotId;
+                          if (widget.bookingId == null ||
+                              selectedTime == null ||
+                              slotId == null) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Booking or slot information is missing.',
+                                  ),
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          final courtName = _currentCourtName(
+                            availableCourts,
+                            slotId,
+                          );
+                          final end = selectedTime.add(
+                            Duration(minutes: state.selectedDurationMinutes),
+                          );
+                          final neu = RescheduleSummary(
+                            venue: controller.venueName ?? 'ACTIV Venue',
+                            date: DateFormat(
+                              'EEEE, dd MMMM yyyy',
+                            ).format(selectedTime),
+                            court: courtName,
+                            time:
+                                '${DateFormat('h:mm a').format(selectedTime)} - ${DateFormat('h:mm a').format(end)}',
+                          );
+                          final confirmed =
+                              await showConfirmRescheduleBottomSheet(
                                 context,
-                                AppRoutes.bookingDetails,
-                                arguments: {
-                                  'status': 'rescheduled',
-                                  'bookingId': widget.bookingId,
+                                current:
+                                    widget.currentReschedule ??
+                                    RescheduleSummary(
+                                      venue:
+                                          controller.venueName ?? 'ACTIV Venue',
+                                      date: DateFormat(
+                                        'EEEE, dd MMMM yyyy',
+                                      ).format(selectedTime),
+                                      court: courtName,
+                                      time: 'Currently booked slot',
+                                    ),
+                                neu: neu,
+                              );
+                          if (confirmed == true) {
+                            try {
+                              await controller.rescheduleBooking(
+                                widget.bookingId!,
+                              );
+                            } on ActivApiException catch (error) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(error.message)),
+                                );
+                              }
+                              return;
+                            }
+                            if (context.mounted) {
+                              showSuccessBottomSheet(
+                                context: context,
+                                title: 'Reschedule Successful',
+                                subtitle:
+                                    'Your ${controller.resourceLabelSingular.toLowerCase()} is reserved. Get ready to\nplay your best game yet.',
+                                topPillText: 'Successful',
+                                primaryButtonText: 'View Booking Details',
+                                onPrimaryButtonTap: () {
+                                  Navigator.of(
+                                    context,
+                                  ).popUntil((route) => route.isFirst);
+                                  Navigator.pushNamed(
+                                    context,
+                                    AppRoutes.bookingDetails,
+                                    arguments: {
+                                      'status': 'rescheduled',
+                                      'bookingId': widget.bookingId,
+                                    },
+                                  );
+                                },
+                                secondaryButtonText: 'Back to Home',
+                                onSecondaryButtonTap: () {
+                                  Navigator.of(
+                                    context,
+                                  ).popUntil((route) => route.isFirst);
                                 },
                               );
-                            },
-                            secondaryButtonText: 'Back to Home',
-                            onSecondaryButtonTap: () {
-                              Navigator.of(context).popUntil((route) => route.isFirst);
-                            },
+                            }
+                          }
+                        } else {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const ReviewBookingScreen(),
+                            ),
                           );
                         }
+                      } finally {
+                        if (mounted) {
+                          setState(() => _isContinuing = false);
+                        }
                       }
-                    } else {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const ReviewBookingScreen(),
-                        ),
-                      );
                     }
-                  }
-                : null,
-          ),
-        ],
+                  : null,
+            ),
+          ],
+        ),
       ),
-    ));
+    );
   }
 
   String _currentCourtName(List<CourtModel> courts, String slotId) {
@@ -332,4 +415,3 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
     return 'Court';
   }
 }
-

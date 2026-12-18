@@ -1,16 +1,13 @@
 import 'package:flutter/material.dart';
-import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
-import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/constants/sport_icons.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/utils/profile_image_helper.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:activ_user_app/features/calendar/presentation/widgets/activ_calendar_day_view.dart';
-import 'package:activ_user_app/features/calendar/presentation/widgets/activ_calendar_empty_state.dart';
 import 'package:activ_user_app/features/calendar/presentation/widgets/activ_calendar_week_view.dart';
 import 'package:activ_user_app/features/calendar/presentation/widgets/consistency_level_card.dart';
 import 'package:activ_user_app/features/calendar/presentation/widgets/share_activity_bottom_sheet.dart';

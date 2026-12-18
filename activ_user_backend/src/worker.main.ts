@@ -1,7 +1,6 @@
 import "reflect-metadata";
 import { INestApplicationContext, Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import { FinancialWorkerModule } from "./financial-worker/financial-worker.module";
 
 export function installShutdownHandlers(app: INestApplicationContext) {
   let closing: Promise<void> | undefined;
@@ -23,6 +22,11 @@ export function installShutdownHandlers(app: INestApplicationContext) {
 }
 
 export async function bootstrap() {
+  // Load the worker-only configuration at process startup, not whenever this
+  // module's reusable shutdown helper is imported by tests or tooling.
+  const { FinancialWorkerModule } = await import(
+    "./financial-worker/financial-worker.module"
+  );
   const app = await NestFactory.createApplicationContext(
     FinancialWorkerModule,
     {

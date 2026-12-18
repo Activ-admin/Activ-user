@@ -16,7 +16,6 @@ class VenueImageCarousel extends StatefulWidget {
 }
 
 class _VenueImageCarouselState extends State<VenueImageCarousel> {
-  int _currentIndex = 0;
   late final PageController _pageController;
 
   @override
@@ -45,11 +44,6 @@ class _VenueImageCarouselState extends State<VenueImageCarousel> {
           PageView.builder(
             controller: _pageController,
             itemCount: widget.imageUrls.length,
-            onPageChanged: (index) {
-              setState(() {
-                _currentIndex = index;
-              });
-            },
             itemBuilder: (context, index) {
               return VenueImageItem(
                 imageUrl: widget.imageUrls[index],
