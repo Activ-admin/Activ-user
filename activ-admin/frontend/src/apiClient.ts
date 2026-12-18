@@ -127,6 +127,56 @@ export type AuditLogItem = {
   } | null;
 };
 
+export type NotificationItem = {
+  id: string;
+  userId: string;
+  bookingId?: string | null;
+  type: string;
+  title: string;
+  body: string;
+  status: 'PENDING' | 'SENT' | 'FAILED';
+  readAt?: string | null;
+  createdAt: string;
+  sentAt?: string | null;
+  user?: {
+    id: string;
+    name?: string | null;
+    email?: string | null;
+    phoneE164?: string | null;
+  } | null;
+  booking?: {
+    id: string;
+    publicCode: string;
+  } | null;
+};
+
+export type NotificationStats = {
+  devices: number;
+  total: number;
+  sent: number;
+  failed: number;
+  pending: number;
+  unread: number;
+};
+
+export type AdminSettingsProfile = {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  phoneE164?: string | null;
+  isAdmin: boolean;
+  role: string;
+  status: string;
+  activeSessions: number;
+  preferences?: {
+    emailNotifications?: boolean;
+    darkMode?: boolean;
+    [key: string]: unknown;
+  };
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 const dataRequest = <T>(request: Promise<unknown>) => request as Promise<T>;
 
 const websiteRequest = async <T>(
@@ -295,6 +345,24 @@ export const AdminApi = {
   setContentStatus: (kind: 'faqs' | 'policies', id: string, status: 'PUBLISHED' | 'ARCHIVED') =>
     apiClient.patch(`/admin/content/${kind}/${id}/status`, { status }),
 
+  // Notifications
+  getNotifications: (params?: {
+    search?: string;
+    status?: string;
+    type?: string;
+    page?: number;
+    limit?: number;
+  }) => dataRequest<ListResponse<NotificationItem>>(apiClient.get('/admin/notifications', { params })),
+  getNotificationStats: () => dataRequest<NotificationStats>(apiClient.get('/admin/notifications/stats')),
+  broadcastNotification: (payload: {
+    title: string;
+    body: string;
+    all?: boolean;
+    userIds?: string[];
+  }) => dataRequest<{ created?: number; pushed?: number; scheduled?: number; sent?: number }>(
+    apiClient.post('/admin/notifications/broadcast', payload),
+  ),
+
   // Audit Logs
   getAuditLogs: (params?: {
     search?: string;
@@ -306,6 +374,19 @@ export const AdminApi = {
     limit?: number;
   }) => dataRequest<ListResponse<AuditLogItem>>(apiClient.get('/admin/audit-logs', { params })),
 
+
+  // Settings
+  getSettingsProfile: () => dataRequest<AdminSettingsProfile>(apiClient.get('/admin/settings/profile')),
+  updateSettingsProfile: (payload: {
+    name?: string;
+    preferences?: { emailNotifications?: boolean; darkMode?: boolean };
+  }) => dataRequest<AdminSettingsProfile>(apiClient.patch('/admin/settings/profile', payload)),
+  changeSettingsPassword: (payload: { currentPassword: string; newPassword: string }) =>
+    dataRequest<{ updated: boolean; revokedOtherSessions: number }>(
+      apiClient.post('/admin/settings/change-password', payload),
+    ),
+  revokeOtherSessions: () =>
+    dataRequest<{ revokedCount: number }>(apiClient.post('/admin/settings/revoke-other-sessions')),
 
   // Helpers
   getExportUrl: (path: string, params?: Record<string, string>) => {

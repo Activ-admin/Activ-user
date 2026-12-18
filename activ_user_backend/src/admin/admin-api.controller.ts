@@ -23,6 +23,9 @@ import {
   IsBoolean,
   Min,
   Max,
+  MinLength,
+  MaxLength,
+  ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
 import {
@@ -34,6 +37,7 @@ import {
   UserStatus,
   ContentStatus,
   CouponStatus,
+  NotificationStatus,
 } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
@@ -49,6 +53,7 @@ import { AdminSupportService } from "./admin-support.service";
 import { AdminContentService } from "./admin-content.service";
 import { AdminNotificationsService } from "./admin-notifications.service";
 import { AdminAuditLogsService } from "./admin-audit-logs.service";
+import { AdminAuthService } from "./admin-auth.service";
 import { AdminPerfInterceptor } from "./admin-perf.interceptor";
 import { VenueUploadFile } from "./cloudinary.service";
 
@@ -390,7 +395,56 @@ class BroadcastDto {
   userIds?: string[];
 
   @IsOptional()
+  @IsBoolean()
   all?: boolean;
+}
+
+class NotificationsQuery extends PageQuery {
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @IsOptional()
+  @IsEnum(NotificationStatus)
+  status?: NotificationStatus;
+
+  @IsOptional()
+  @IsString()
+  type?: string;
+}
+
+class AdminPreferencesDto {
+  @IsOptional()
+  @IsBoolean()
+  emailNotifications?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  darkMode?: boolean;
+}
+
+class UpdateAdminSettingsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdminPreferencesDto)
+  preferences?: AdminPreferencesDto;
+}
+
+class ChangeAdminPasswordDto {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  currentPassword!: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
 }
 
 class CreateFaqDto {
@@ -478,6 +532,7 @@ export class AdminApiController {
     private readonly content: AdminContentService,
     private readonly notifications: AdminNotificationsService,
     private readonly auditLogs: AdminAuditLogsService,
+    private readonly adminAuth: AdminAuthService,
   ) {}
 
   @Get("dashboard/overview")
@@ -810,6 +865,11 @@ export class AdminApiController {
     return this.content.getPolicyById(policyId);
   }
 
+  @Get("notifications")
+  listNotifications(@Query() q: NotificationsQuery) {
+    return this.notifications.listNotifications(q);
+  }
+
   @Post("notifications/broadcast")
   broadcast(@Body() dto: BroadcastDto) {
     return this.notifications.sendBroadcast(dto);
@@ -823,5 +883,31 @@ export class AdminApiController {
   @Get("audit-logs")
   listAuditLogs(@Query() q: AuditLogsQuery) {
     return this.auditLogs.listAuditLogs(q);
+  }
+
+  @Get("settings/profile")
+  getSettingsProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.adminAuth.getAdminProfile(user.id);
+  }
+
+  @Patch("settings/profile")
+  updateSettingsProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateAdminSettingsDto,
+  ) {
+    return this.adminAuth.updateAdminProfile(user.id, dto);
+  }
+
+  @Post("settings/change-password")
+  changeSettingsPassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangeAdminPasswordDto,
+  ) {
+    return this.adminAuth.changeAdminPassword(user.id, user.sessionId, dto);
+  }
+
+  @Post("settings/revoke-other-sessions")
+  revokeOtherSettingsSessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.adminAuth.revokeOtherSessions(user.id, user.sessionId);
   }
 }
