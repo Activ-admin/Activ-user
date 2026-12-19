@@ -32,11 +32,47 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
   List<PlaceSuggestion> _suggestions = const [];
   List<Map<String, dynamic>> _operatingCities = const [];
   bool _isLoadingCities = true;
+  String? _selectedCityName;
+  List<PlaceSuggestion> _popularAreas = const [];
+  bool _isLoadingAreas = false;
+  bool _showAllAreas = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadOperatingCities());
+    unawaited(_loadSavedCityAreas());
+  }
+
+  Future<void> _loadSavedCityAreas() async {
+    final saved = SharedPrefService.selectedLocation;
+    if (!mounted || saved == null) return;
+    final cityName = saved.city?.trim() ?? '';
+    if (cityName.isNotEmpty) {
+      await _loadPopularAreasForCity(cityName);
+    }
+  }
+
+  Future<void> _loadPopularAreasForCity(String cityName) async {
+    setState(() {
+      _selectedCityName = cityName;
+      _isLoadingAreas = true;
+      _showAllAreas = false;
+    });
+    try {
+      final areas = await LocationSearchService.instance.searchPlaces(cityName);
+      if (!mounted) return;
+      setState(() {
+        _popularAreas = areas;
+        _isLoadingAreas = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _popularAreas = const [];
+        _isLoadingAreas = false;
+      });
+    }
   }
 
   @override
@@ -122,29 +158,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     }
   }
 
-  Future<void> _selectOperatingCity(Map<String, dynamic> city) async {
-    final latitude = (city['latitude'] as num?)?.toDouble();
-    final longitude = (city['longitude'] as num?)?.toDouble();
-    if (latitude == null || longitude == null) return;
-    final cityName = city['city']?.toString() ?? '';
-    final state = city['state']?.toString();
-    await _selectLocation(
-      SelectedLocation(
-        displayName: [
-          cityName,
-          if (state != null && state.isNotEmpty) state,
-        ].join(', '),
-        city: cityName,
-        locality: cityName,
-        state: state,
-        country: 'India',
-        countryCode: 'IN',
-        latitude: latitude,
-        longitude: longitude,
-        cityCode: city['cityCode']?.toString(),
-      ),
-    );
-  }
+
 
   void _showPermissionPopup(LocationState state) {
     if (!mounted) return;
@@ -189,8 +203,10 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
       }
 
       final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 15),
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
       );
       final location = await LocationSearchService.instance.reverseGeocode(
         position.latitude,
@@ -240,12 +256,74 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                 subtitle: _isFetchingLocation ? 'Locating you...' : null,
                 onTap: _handleCurrentLocationTap,
               ),
-              const SizedBox(height: 40),
-              AppText.bold(
+              const SizedBox(height: 32),
+              if (_selectedCityName != null) ...[
+                AppText.medium(
+                  'Popular areas in ${_selectedCityName!.toLowerCase()}',
+                  fontSize: 16,
+                  color: AppColors.grey99,
+                ),
+                const SizedBox(height: 16),
+                if (_isLoadingAreas)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: CircularProgressIndicator(color: AppColors.primary),
+                    ),
+                  )
+                else if (_popularAreas.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: AppText(
+                      'No popular areas found.',
+                      color: AppColors.grey99,
+                    ),
+                  )
+                else ...[
+                  ...(_showAllAreas
+                          ? _popularAreas
+                          : _popularAreas.take(5))
+                      .map(
+                    (area) => Padding(
+                      padding: const EdgeInsets.only(bottom: 20.0),
+                      child: LocationListItem(
+                        title: area.mainText,
+                        onTap: () => _selectSuggestion(area),
+                      ),
+                    ),
+                  ),
+                  if (_popularAreas.length > 5 && !_showAllAreas)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: InkWell(
+                        onTap: () => setState(() => _showAllAreas = true),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AppText(
+                              'See More',
+                              color: AppColors.textPrimary,
+                              fontSize: 14,
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.chevron_right,
+                              color: AppColors.primary,
+                              size: 18,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+                const Divider(color: AppColors.lightGreyBorder, height: 24),
+              ],
+              AppText.medium(
                 'Cities We Operate In',
-                color: AppColors.greyBorder,
+                fontSize: 16,
+                color: AppColors.grey99,
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
               if (_isLoadingCities)
                 const Center(
                   child: CircularProgressIndicator(color: AppColors.primary),
@@ -261,7 +339,10 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                     padding: const EdgeInsets.only(bottom: 20.0),
                     child: LocationListItem(
                       title: _operatingCityTitle(city),
-                      onTap: () => _selectOperatingCity(city),
+                      onTap: () {
+                        final cityName = _operatingCityTitle(city);
+                        unawaited(_loadPopularAreasForCity(cityName));
+                      },
                     ),
                   ),
                 ),

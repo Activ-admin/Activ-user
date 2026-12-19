@@ -40,7 +40,12 @@ class _NotificationPermissionScreenState
     ).pushNamedAndRemoveUntil(AppRoutes.dashboard, (route) => false);
   }
 
-  Widget _buildFeatureItem(String iconPath, String label, Color itemColor) {
+  Widget _buildFeatureItem(
+    String iconPath,
+    String label,
+    Color itemColor, {
+    double iconSize = 14,
+  }) {
     return Expanded(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -53,7 +58,12 @@ class _NotificationPermissionScreenState
               shape: BoxShape.circle,
             ),
             child: Center(
-              child: AppSvg(iconPath, width: 14, height: 14, color: itemColor),
+              child: AppSvg(
+                iconPath,
+                width: iconSize,
+                height: iconSize,
+                color: itemColor,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -161,6 +171,7 @@ class _NotificationPermissionScreenState
                               AppAssets.notification,
                               'Venue Updates',
                               AppColors.primary,
+                              iconSize: 17,
                             ),
                             const SizedBox(width: 16),
                             _buildFeatureItem(

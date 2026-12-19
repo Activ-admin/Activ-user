@@ -173,6 +173,8 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
     return oldDelegate.expandedHeight != expandedHeight ||
         oldDelegate.collapsedHeight != collapsedHeight ||
         oldDelegate.selectedSportName != selectedSportName ||
-        oldDelegate.selectedSportIcon != selectedSportIcon;
+        oldDelegate.selectedSportIcon != selectedSportIcon ||
+        oldDelegate.selectedSportIconUrl != selectedSportIconUrl ||
+        oldDelegate.sportFilterList != sportFilterList;
   }
 }

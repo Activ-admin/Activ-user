@@ -630,45 +630,137 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     )
                                   else if (_venuesAround.isEmpty)
                                     Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 24.0,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 24.0,
                                       ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          AppText(
-                                            _venueLoadFailed
-                                                ? 'Unable to load venues. Pull to retry.'
-                                                : 'No venues available near $_emptyLocationName yet.\nWe are not available here yet. You can explore another location.',
-                                            color: AppColors.grey99,
-                                            textAlign: TextAlign.center,
-                                          ),
-                                          if (!_venueLoadFailed) ...[
-                                            const SizedBox(height: 16),
-                                            GestureDetector(
-                                              onTap:
-                                                  _showManualLocationSelector,
-                                              child: AppText.bold(
-                                                'Change Location',
-                                                color: AppColors.primary,
-                                                fontSize: 16,
-                                                textAlign: TextAlign.center,
-                                              ),
+                                      child: _venueLoadFailed
+                                          ? AppText(
+                                              'Unable to load venues. Pull to retry.',
+                                              color: AppColors.grey99,
+                                              textAlign: TextAlign.center,
+                                            )
+                                          : Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.center,
+                                              children: [
+                                                Container(
+                                                  width: 156,
+                                                  height: 156,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(
+                                                      color: AppColors.primary
+                                                          .withValues(
+                                                            alpha: 0.14,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: Container(
+                                                    width: 112,
+                                                    height: 112,
+                                                    decoration: BoxDecoration(
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                        color: AppColors.primary
+                                                            .withValues(
+                                                              alpha: 0.28,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Container(
+                                                      width: 56,
+                                                      height: 56,
+                                                      decoration:
+                                                          const BoxDecoration(
+                                                        color:
+                                                            AppColors.primary,
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      child: const Icon(
+                                                        Icons.location_on,
+                                                        color: Colors.black,
+                                                        size: 28,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 24),
+                                                AppText(
+                                                  'Out of Bonds',
+                                                  color: AppColors.white,
+                                                  fontSize: 16,
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                                const SizedBox(height: 8),
+                                                AppText.bold(
+                                                  'We are not ACTIV here',
+                                                  color: AppColors.primary,
+                                                  fontSize: 22,
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                                const SizedBox(height: 8),
+                                                AppText(
+                                                  'our team is working on this location',
+                                                  color: AppColors.grey99,
+                                                  fontSize: 14,
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                                const SizedBox(height: 24),
+                                                GestureDetector(
+                                                  onTap:
+                                                      _showManualLocationSelector,
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                      horizontal: 28,
+                                                      vertical: 14,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: AppColors
+                                                          .blackColor2,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            28,
+                                                          ),
+                                                    ),
+                                                    child: AppText.bold(
+                                                      'Use another location',
+                                                      color: AppColors.primary,
+                                                      fontSize: 15,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 16),
+                                                GestureDetector(
+                                                  onTap: () {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'We will notify you when ACTIV launches in $_emptyLocationName.',
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                  child: const Text(
+                                                    'Notify me when available',
+                                                    style: TextStyle(
+                                                      color: AppColors.white,
+                                                      fontSize: 14,
+                                                      decoration: TextDecoration
+                                                          .underline,
+                                                      decorationColor:
+                                                          AppColors.white,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                            const SizedBox(height: 12),
-                                            GestureDetector(
-                                              onTap:
-                                                  _showManualLocationSelector,
-                                              child: AppText(
-                                                'Explore available cities',
-                                                color: AppColors.greyBorder,
-                                                textAlign: TextAlign.center,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
                                     )
                                   else if (_venuesAround.length == 1)
                                     Padding(
