@@ -7,7 +7,6 @@ import 'package:activ_user_app/features/my_bookings/presentation/shimmer/booking
 import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
-import 'package:intl/intl.dart';
 
 class BookingsScreen extends StatefulWidget {
   const BookingsScreen({super.key});
@@ -64,16 +63,16 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   String _statusForTab(int tab) => switch (tab) {
-        0 => 'CONFIRMED',
-        1 => 'COMPLETED',
-        _ => 'CANCELLED',
-      };
+    0 => 'CONFIRMED',
+    1 => 'COMPLETED',
+    _ => 'CANCELLED',
+  };
 
   List<Map<String, dynamic>> _listForTab(int tab) => switch (tab) {
-        0 => _upcomingBookings,
-        1 => _completedBookings,
-        _ => _cancelledBookings,
-      };
+    0 => _upcomingBookings,
+    1 => _completedBookings,
+    _ => _cancelledBookings,
+  };
 
   List<Map<String, dynamic>> _mapBookings(dynamic value) {
     if (value is! List) return [];
@@ -82,15 +81,16 @@ class _BookingsScreenState extends State<BookingsScreen> {
       final facility = slot['facility'] as Map<String, dynamic>? ?? {};
       final venue = facility['venue'] as Map<String, dynamic>? ?? {};
       final startsAt = DateTime.tryParse('${booking['startsAt']}');
-      final endsAt = DateTime.tryParse('${slot['endsAt']}');
+      final durationMinutes = int.tryParse('${booking['durationMinutes']}');
+      final endsAt = startsAt != null && durationMinutes != null
+          ? startsAt.add(Duration(minutes: durationMinutes))
+          : DateTime.tryParse('${slot['endsAt']}');
       return {
         'id': booking['id']?.toString(),
         'title': venue['name'] ?? 'ACTIV Venue',
         'sport': facility['name'] ?? 'Activity',
         'location': venue['cityCode'] ?? '',
-        'date': startsAt == null
-            ? ''
-            : formatIndiaDate(startsAt, 'dd MMM'),
+        'date': startsAt == null ? '' : formatIndiaDate(startsAt, 'dd MMM'),
         'time': startsAt == null || endsAt == null
             ? ''
             : '${formatIndiaTime(startsAt, 'h:mm a')} - ${formatIndiaTime(endsAt, 'h:mm a')}',
@@ -128,97 +128,104 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final isLoading = _loadingTabs.contains(_selectedTab);
     final error = _tabErrors[_selectedTab];
 
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: const AppHeader(title: 'My Bookings'),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Booking Tab Bar
-              BookingTabBar(
-                selectedIndex: _selectedTab,
-                onTabChanged: (index) {
-                  setState(() {
-                    _selectedTab = index;
-                  });
-                  _loadTab(index);
-                },
-              ),
-              const SizedBox(height: 32),
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: const AppHeader(title: 'My Bookings'),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 16.0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Booking Tab Bar
+                BookingTabBar(
+                  selectedIndex: _selectedTab,
+                  onTabChanged: (index) {
+                    setState(() {
+                      _selectedTab = index;
+                    });
+                    _loadTab(index);
+                  },
+                ),
+                const SizedBox(height: 32),
 
-              // Bookings Feed
-              Expanded(
-                child: RefreshIndicator(
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.surface,
-                  onRefresh: _handleRefresh,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: isLoading
-                        ? const BookingsShimmer(key: ValueKey('shimmer'))
-                        : currentList.isEmpty
-                        ? ListView(
-                            children: [
-                              const SizedBox(height: 100),
-                              Center(
-                                child: AppText.bold(
-                                  error ?? 'Your Next Activity Starts Here',
-                                  color: AppColors.textPrimary,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w600,
+                // Bookings Feed
+                Expanded(
+                  child: RefreshIndicator(
+                    color: AppColors.primary,
+                    backgroundColor: AppColors.surface,
+                    onRefresh: _handleRefresh,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      child: isLoading
+                          ? const BookingsShimmer(key: ValueKey('shimmer'))
+                          : currentList.isEmpty
+                          ? ListView(
+                              children: [
+                                const SizedBox(height: 100),
+                                Center(
+                                  child: AppText.bold(
+                                    error ?? 'Your Next Activity Starts Here',
+                                    color: AppColors.textPrimary,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 12),
-                              Center(
-                                child: AppText.small(
-                                  'Discover sports, fitness & wellness activities near you and book your first one.',
-                                  color: AppColors.grey99,
-                                  fontSize: 16,
-                                  textAlign: TextAlign.center,
+                                const SizedBox(height: 12),
+                                Center(
+                                  child: AppText.small(
+                                    'Discover sports, fitness & wellness activities near you and book your first one.',
+                                    color: AppColors.grey99,
+                                    fontSize: 16,
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 40),
+                                const SizedBox(height: 40),
 
-                              AppButton(
-                                title: 'Explore ACTIV',
-                                backgroundColor: AppColors.blackColor2,
-                                textColor: AppColors.primary,
-                                showArrow: true,
-                                onTap: () {
-                                  Navigator.of(context).pushNamedAndRemoveUntil(
-                                    AppRoutes.dashboard,
-                                    (route) => false,
-                                  );
-                                },
-                              ),
-                            ],
-                          )
-                        : ListView.builder(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            itemCount: currentList.length,
-                            itemBuilder: (context, index) {
-                              final booking = currentList[index];
-                              return BookingCard(
-                                title: booking['title'],
-                                sport: booking['sport'],
-                                location: booking['location'],
-                                date: booking['date'],
-                                time: booking['time'],
-                                status: booking['status'],
-                                bookingId: booking['id'],
-                              );
-                            },
-                          ),
+                                AppButton(
+                                  title: 'Explore ACTIV',
+                                  backgroundColor: AppColors.blackColor2,
+                                  textColor: AppColors.primary,
+                                  showArrow: true,
+                                  onTap: () {
+                                    Navigator.of(
+                                      context,
+                                    ).pushNamedAndRemoveUntil(
+                                      AppRoutes.dashboard,
+                                      (route) => false,
+                                    );
+                                  },
+                                ),
+                              ],
+                            )
+                          : ListView.builder(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              itemCount: currentList.length,
+                              itemBuilder: (context, index) {
+                                final booking = currentList[index];
+                                return BookingCard(
+                                  title: booking['title'],
+                                  sport: booking['sport'],
+                                  location: booking['location'],
+                                  date: booking['date'],
+                                  time: booking['time'],
+                                  status: booking['status'],
+                                  bookingId: booking['id'],
+                                );
+                              },
+                            ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 }

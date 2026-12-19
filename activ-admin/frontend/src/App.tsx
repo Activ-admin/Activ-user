@@ -30,6 +30,7 @@ import CatalogScreen from './screens/CatalogScreen';
 import ContentScreen from './screens/ContentScreen';
 import SettingsScreen from './screens/SettingsScreen';
 import AuditLogsScreen from './screens/AuditLogsScreen';
+import NotificationsScreen from './screens/NotificationsScreen';
 import WebsiteAdminScreen from './screens/WebsiteAdminScreen';
 import './App.css';
 
@@ -173,7 +174,7 @@ function App() {
           <Route path="/catalog" element={<ProtectedRoute><Layout><CatalogScreen /></Layout></ProtectedRoute>} />
           <Route path="/coupons" element={<ProtectedRoute><Layout><CatalogScreen /></Layout></ProtectedRoute>} />
           <Route path="/content" element={<ProtectedRoute><Layout><ContentScreen /></Layout></ProtectedRoute>} />
-          <Route path="/notifications" element={<ProtectedRoute><Layout><SupportScreen /></Layout></ProtectedRoute>} />
+          <Route path="/notifications" element={<ProtectedRoute><Layout><NotificationsScreen /></Layout></ProtectedRoute>} />
           <Route path="/audit-logs" element={<ProtectedRoute><Layout><AuditLogsScreen /></Layout></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Layout><SettingsScreen /></Layout></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

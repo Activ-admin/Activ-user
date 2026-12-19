@@ -61,6 +61,62 @@ describe("BookingService", () => {
     expect(result.items[0].publicCode).toBe("ACT-261024-0003");
   });
 
+  it("returns one complete multi-slot booking ticket with the frozen financial totals", async () => {
+    const firstStart = new Date("2030-01-01T04:30:00.000Z");
+    const firstEnd = new Date("2030-01-01T05:30:00.000Z");
+    const finalEnd = new Date("2030-01-01T06:30:00.000Z");
+    const booking = {
+      id: "booking",
+      publicCode: "ACT-300101-0001",
+      userId: "user",
+      startsAt: firstStart,
+      participantCount: 4,
+      resourceQuantity: 2,
+      durationMinutes: 120,
+      subtotalPaise: 20_000n,
+      discountPaise: 1_000n,
+      totalPaise: 20_900n,
+      financialSnapshot: {
+        schemaVersion: 2,
+        subtotal: 20_000,
+        discount: 1_000,
+        fees: 1_900,
+        total: 20_900,
+        currency: "INR",
+      },
+      slot: {
+        startsAt: firstStart,
+        endsAt: firstEnd,
+        facility: {
+          name: "Court",
+          activity: { name: "Badminton" },
+          venue: { name: "ACTIV Arena" },
+        },
+      },
+      allocations: [
+        { sortOrder: 0, inventoryQuantity: 2, unitPricePaise: 10_000n, slot: { startsAt: firstStart, endsAt: firstEnd } },
+        { sortOrder: 1, inventoryQuantity: 2, unitPricePaise: 10_000n, slot: { startsAt: firstEnd, endsAt: finalEnd } },
+      ],
+      payments: [{ status: "CAPTURED", amountPaise: 20_900n }],
+      events: [],
+      refunds: [],
+      attempt: { quantity: 2 },
+    };
+    const prisma = { booking: { findFirst: jest.fn().mockResolvedValue(booking) } };
+    const result = await new BookingService(prisma as never).getBooking("user", "booking") as any;
+
+    expect(result.publicCode).toBe("ACT-300101-0001");
+    expect(result.slot.facility.venue.name).toBe("ACTIV Arena");
+    expect(result.slot.facility.activity.name).toBe("Badminton");
+    expect(result.startsAt).toBe(firstStart.toISOString());
+    expect(result.allocations.at(-1).slot.endsAt).toBe(finalEnd.toISOString());
+    expect(result.durationMinutes).toBe(120);
+    expect(result.participantCount).toBe(4);
+    expect(result.resourceQuantity).toBe(2);
+    expect(result.financialSnapshot).toEqual(expect.objectContaining({ subtotal: 20_000, discount: 1_000, fees: 1_900, total: 20_900 }));
+    expect(result.payments).toHaveLength(1);
+  });
+
   it("subtracts bookings, holds, and walk-ins from court availability", async () => {
     const prisma = {
       slot: {

@@ -50,6 +50,19 @@ The backend is designed to be hosted on Neevcloud using Docker containers.
    ```
 5. Start the production process (recommended to use PM2 or Docker).
 
+### Financial policy configuration parity
+
+`FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED` must have the same exact value in the
+User Backend and Partner Backend. It defaults to `false`; only the exact string
+`true` enables partner-specific precedence in future quotes. Deploy and restart
+both APIs together when this flag is changed. A mismatched rollout is not
+supported. Partner scope must remain disabled until separately approved.
+
+The Partner Backend also validates `FINANCIAL_POLICY_MAX_RATE_BPS`. An absent
+value retains the documented 10000-basis-point schema ceiling; malformed,
+negative, fractional, or above-ceiling values fail startup rather than widening
+the limit. Set a lower commercial ceiling only after business approval.
+
 ### File Uploads & Media
 Currently, media files (like banners and icons) are stored locally in the `media/` folder. In production:
 - Ensure the `media/` folder is mapped to a persistent Docker Volume so uploads are not lost during container restarts.

@@ -8,6 +8,7 @@ class BookSlotState {
   final DateTime? selectedStartTime;
   final List<String> selectedCourtIds;
   final int playerCount;
+  final int resourceQuantity;
   final bool isLoading;
   final List<Map<String, dynamic>> availability;
   final Map<String, String> facilities;
@@ -26,6 +27,7 @@ class BookSlotState {
     this.selectedStartTime,
     this.selectedCourtIds = const [],
     this.playerCount = 1,
+    this.resourceQuantity = 1,
     this.isLoading = false,
     this.availability = const [],
     this.facilities = const {},
@@ -45,6 +47,7 @@ class BookSlotState {
     DateTime? selectedStartTime,
     List<String>? selectedCourtIds,
     int? playerCount,
+    int? resourceQuantity,
     bool? isLoading,
     List<Map<String, dynamic>>? availability,
     Map<String, String>? facilities,
@@ -70,15 +73,21 @@ class BookSlotState {
           : (selectedActivity ?? this.selectedActivity),
       selectedDurationMinutes:
           selectedDurationMinutes ?? this.selectedDurationMinutes,
-      selectedStartTime: clearStartTime ? null : (selectedStartTime ?? this.selectedStartTime),
-      selectedCourtIds: clearCourtIds ? const [] : (selectedCourtIds ?? this.selectedCourtIds),
+      selectedStartTime: clearStartTime
+          ? null
+          : (selectedStartTime ?? this.selectedStartTime),
+      selectedCourtIds: clearCourtIds
+          ? const []
+          : (selectedCourtIds ?? this.selectedCourtIds),
       playerCount: playerCount ?? this.playerCount,
+      resourceQuantity: resourceQuantity ?? this.resourceQuantity,
       isLoading: isLoading ?? this.isLoading,
       availability: availability ?? this.availability,
       facilities: facilities ?? this.facilities,
       activityIds: activityIds ?? this.activityIds,
       facilityActivityIds: facilityActivityIds ?? this.facilityActivityIds,
       activityNames: activityNames ?? this.activityNames,
-      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage));
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
   }
 }

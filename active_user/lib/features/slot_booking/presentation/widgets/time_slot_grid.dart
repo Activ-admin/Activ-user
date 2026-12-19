@@ -56,16 +56,16 @@ class TimeSlotGrid extends ConsumerWidget {
             '${DateFormat('h').format(slot)} - ${DateFormat('h a').format(slotEnd)}';
 
         // Fetch real court availability for this slot
-        int courtsAvail = ref
-            .read(bookSlotControllerProvider.notifier)
-            .getAvailableCourtsCountForSlot(
-              slot,
-              requiredPricePaise: requiredPricePaise,
-            );
+        final controller = ref.read(bookSlotControllerProvider.notifier);
+        int courtsAvail = controller.getAvailableCourtsCountForSlot(
+          slot,
+          requiredPricePaise: requiredPricePaise,
+        );
         String subText = '';
 
         if (courtsAvail > 0) {
-          subText = '$courtsAvail Court${courtsAvail > 1 ? 's' : ''}';
+          subText =
+              '$courtsAvail ${courtsAvail == 1 ? controller.resourceLabelSingular : controller.resourceLabel}';
         } else {
           subText = 'Not available';
         }
@@ -131,4 +131,3 @@ class TimeSlotGrid extends ConsumerWidget {
     );
   }
 }
-

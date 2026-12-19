@@ -371,5 +371,11 @@ describe("refund settlement safety", () => {
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_ALLOCATION");
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_DURING_PAYOUT");
     expect(sqlText(prisma.$executeRaw)).toContain("REFUND_AFTER_PAYOUT");
+    expect(sqlText(prisma.$executeRaw)).not.toContain(
+      "details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL",
+    );
+    expect(sqlText(prisma.$executeRaw)).toContain(
+      "financial_exceptions.category IS DISTINCT FROM EXCLUDED.category",
+    );
   });
 });

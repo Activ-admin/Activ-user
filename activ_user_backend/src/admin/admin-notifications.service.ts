@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from "@nestjs/common";
-import { NotificationStatus } from "@prisma/client";
+import { NotificationStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
 import { PushNotificationService } from "../notifications/push-notification.service";
 
@@ -87,7 +87,7 @@ export class AdminNotificationsService {
   }
 
   async getNotificationStats() {
-    const [devices, byStatus] = await Promise.all([
+    const [devices, byStatus, unread] = await Promise.all([
       this.prisma.userDevice.count(),
       this.prisma.notification.groupBy({
         by: ["status"],
@@ -97,15 +97,99 @@ export class AdminNotificationsService {
         where: { readAt: null, status: "SENT" },
       }),
     ]);
-    const counts: Record<string, number> = {
+    const counts = {
       total: 0,
       sent: 0,
       failed: 0,
       pending: 0,
-      unread: 0,
+      unread,
     };
-    for (const group of byStatus) counts[group.status] = group._count._all;
-    counts.total = Object.values(counts).reduce((a, b) => a + b, 0);
+    for (const group of byStatus) {
+      const key = group.status.toLowerCase() as "sent" | "failed" | "pending";
+      if (key in counts) {
+        counts[key] = group._count._all;
+      }
+      counts.total += group._count._all;
+    }
     return { devices, ...counts };
+  }
+
+  async listNotifications(params: {
+    search?: string;
+    status?: NotificationStatus;
+    type?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, params.page ?? 1);
+    const limit = Math.min(100, Math.max(1, params.limit ?? 20));
+    const where: Prisma.NotificationWhereInput = {};
+
+    if (params.status) {
+      where.status = params.status;
+    }
+
+    if (params.type?.trim()) {
+      where.type = {
+        contains: params.type.trim(),
+        mode: "insensitive",
+      };
+    }
+
+    const search = params.search?.trim();
+    if (search) {
+      where.OR = [
+        { title: { contains: search, mode: "insensitive" } },
+        { body: { contains: search, mode: "insensitive" } },
+        { type: { contains: search, mode: "insensitive" } },
+        { user: { name: { contains: search, mode: "insensitive" } } },
+        { user: { email: { contains: search, mode: "insensitive" } } },
+        { user: { phoneE164: { contains: search, mode: "insensitive" } } },
+      ];
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.notification.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          userId: true,
+          bookingId: true,
+          type: true,
+          title: true,
+          body: true,
+          status: true,
+          readAt: true,
+          createdAt: true,
+          sentAt: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phoneE164: true,
+            },
+          },
+          booking: {
+            select: {
+              id: true,
+              publicCode: true,
+            },
+          },
+        },
+      }),
+      this.prisma.notification.count({ where }),
+    ]);
+
+    return {
+      items,
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 }

@@ -59,7 +59,7 @@ List<Map<String, String>> mergeAssetSportCategories(
 
     final existing = byCode[code];
     byCode[code] = {
-      if (existing != null) ...existing,
+      ...?existing,
       ...remote,
       'label': existing?['label'] ?? (label.isNotEmpty ? label : code),
       'sportCode': existing?['sportCode'] ?? remote['sportCode'] ?? code,

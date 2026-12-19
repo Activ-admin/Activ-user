@@ -364,6 +364,20 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
         where: { exceptionKey: `refund-entitlement:${refundBefore}` },
       }),
     ).toBe(1);
+    const entitlementException = await prisma.financialException.findUniqueOrThrow({
+      where: { exceptionKey: `refund-entitlement:${refundBefore}` },
+    });
+    const resolvedAt = new Date("2026-12-16T12:00:00.000Z");
+    await prisma.financialException.update({
+      where: { id: entitlementException.id },
+      data: { status: "RESOLVED", resolvedAt },
+    });
+    await (service as any).monitorRefunds();
+    expect(
+      await prisma.financialException.findUnique({
+        where: { id: entitlementException.id },
+      }),
+    ).toMatchObject({ status: "RESOLVED", resolvedAt });
     await (service as any).generateSettlementBatches();
     expect(
       await prisma.settlementAllocation.count({

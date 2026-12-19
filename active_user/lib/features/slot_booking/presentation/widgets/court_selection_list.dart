@@ -9,12 +9,14 @@ class CourtSelectionList extends StatelessWidget {
   final List<CourtModel> availableCourts;
   final List<String> selectedCourtIds;
   final ValueChanged<String> onCourtSelected;
+  final String resourceLabelPlural;
 
   const CourtSelectionList({
     super.key,
     required this.availableCourts,
     required this.selectedCourtIds,
     required this.onCourtSelected,
+    this.resourceLabelPlural = 'Courts',
   });
 
   @override
@@ -28,7 +30,9 @@ class CourtSelectionList extends StatelessWidget {
       children: [
         const SizedBox(height: 40),
 
-        SubSectionHeader(title: 'Court Available : 0${availableCourts.length}'),
+        SubSectionHeader(
+          title: '$resourceLabelPlural Available : ${availableCourts.length}',
+        ),
         const SizedBox(height: 16),
         ListView.separated(
           shrinkWrap: true,
@@ -48,9 +52,7 @@ class CourtSelectionList extends StatelessWidget {
                       ? AppColors.yellowDark
                       : AppColors.blackColor2,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: Colors.transparent,
-                  ),
+                  border: Border.all(color: Colors.transparent),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -88,7 +90,7 @@ class CourtSelectionList extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           AppText(
-                            '${court.availableQuantity} spot${court.availableQuantity > 1 ? 's' : ''}  |  ${court.venueType}',
+                            '${court.availableQuantity} available${court.venueType.isEmpty ? '' : '  |  ${court.venueType}'}',
                             color: AppColors.grey99,
                             maxLines: 2,
                           ),

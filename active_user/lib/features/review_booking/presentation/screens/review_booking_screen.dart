@@ -99,10 +99,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
     final slotId = controller.selectedSlotId;
     if (slotId == null) return;
     try {
-      final attempt = await ActivApiClient.instance.createBookingAttempt(
-        slotId,
-        1,
-      );
+      final attempt = await controller.createBookingAttempt();
       if (!mounted) return;
       setState(() {
         _attemptId = attempt['attemptId']?.toString();
@@ -295,10 +292,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           _attemptCreatedAt == null ||
           DateTime.now().difference(_attemptCreatedAt!) >
               const Duration(minutes: 5)) {
-        final attempt = await ActivApiClient.instance.createBookingAttempt(
-          slotId,
-          1,
-        );
+        final attempt = await controller.createBookingAttempt();
         attemptId = attempt['attemptId']?.toString();
         _attemptCreatedAt = DateTime.now();
         _attemptExpiresAt = DateTime.tryParse(
@@ -318,10 +312,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
         if (error.statusCode == 409) {
           _attemptId = null;
           _attemptCreatedAt = null;
-          final attempt = await ActivApiClient.instance.createBookingAttempt(
-            slotId,
-            1,
-          );
+          final attempt = await controller.createBookingAttempt();
           final freshAttemptId = attempt['attemptId']?.toString();
           if (freshAttemptId == null) rethrow;
           _attemptId = freshAttemptId;
@@ -473,10 +464,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           );
           return;
         }
-        final attempt = await ActivApiClient.instance.createBookingAttempt(
-          slotId,
-          1,
-        );
+        final attempt = await controller.createBookingAttempt();
         _attemptId = attempt['attemptId']?.toString();
         _attemptCreatedAt = DateTime.now();
         _attemptExpiresAt = DateTime.tryParse(
@@ -501,12 +489,12 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           appliedOffers
             ..clear()
             ..add(
-            BookingOfferUiModel(
-              code: result.code,
-              description: result.description,
-              discountAmount: _toNum(_quote['discount']) / 100,
-            ),
-          );
+              BookingOfferUiModel(
+                code: result.code,
+                description: result.description,
+                discountAmount: _toNum(_quote['discount']) / 100,
+              ),
+            );
           _showCelebration = true;
         });
 
@@ -618,7 +606,8 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           (court) => SelectedCourtItem(
             courtName: court.name,
             type: court.venueType,
-            format: '${bookState.playerCount} spots',
+            format:
+                '${bookState.playerCount} spots • ${bookState.resourceQuantity} ${bookState.resourceQuantity == 1 ? bookController.resourceLabelSingular : bookController.resourceLabel}',
             price: court.price,
           ),
         )
@@ -629,144 +618,146 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
 
     return Stack(
       children: [
-        AppBackground(child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppHeader(title: 'Review Booking'),
-          body: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      VenueSummaryCard(
-                        imageUrl: null,
-                        name: venueName,
-                        sport: bookState.selectedActivity ?? 'Activity',
-                        location: venueLocation,
-                      ),
-                      const SizedBox(height: 24),
-                      AppCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SelectedSlotCard(
-                              userName:
-                                  SharedPrefService.userName?.isNotEmpty == true
-                                  ? SharedPrefService.userName!
-                                  : 'You',
-                              date: dateStr,
-                              time: timeStr,
-                            ),
-                            AppDivider(verticalPadding: 16),
-                            SelectedCourtsSection(children: selectedCourts),
-                          ],
+        AppBackground(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppHeader(title: 'Review Booking'),
+            body: Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        VenueSummaryCard(
+                          imageUrl: null,
+                          name: venueName,
+                          sport: bookState.selectedActivity ?? 'Activity',
+                          location: venueLocation,
                         ),
-                      ),
-                      const SizedBox(height: 40),
-                      BookingOffersSection(
-                        offerCards: appliedOffers
-                            .map(
-                              (offer) => AppOfferCard(
-                                title: offer.code,
-                                description: offer.description,
-                                isFullWidth: true,
-                                onRemove: () => _removeOffer(offer),
+                        const SizedBox(height: 24),
+                        AppCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SelectedSlotCard(
+                                userName:
+                                    SharedPrefService.userName?.isNotEmpty ==
+                                        true
+                                    ? SharedPrefService.userName!
+                                    : 'You',
+                                date: dateStr,
+                                time: timeStr,
                               ),
-                            )
-                            .toList(),
-                        onSeeAll: _navigateToApplyCoupons,
-                        isLoading: _isPreparingCoupons,
-                        fullWidthCards: true,
-                      ),
-                      const SizedBox(height: 40),
-                      PriceBreakdownCard(breakdown: breakdown),
-                      const SizedBox(height: 24),
-                      const ImpactBanner(),
-                      AppDivider(verticalPadding: 40),
-                      VenueExpandableSection(
-                        title: 'Venue Rules',
-                        iconAsset: AppAssets.venueRules,
-                        child: VenueRulesSection(rules: _venueRules),
-                      ),
-                      const SizedBox(height: 24),
-                      VenueExpandableSection(
-                        title: 'Cancellation Policy',
-                        iconAsset: AppAssets.venueRules,
-                        child: AppText(
-                          _cancellationPolicy,
-                          color: AppColors.greyBorder,
+                              AppDivider(verticalPadding: 16),
+                              SelectedCourtsSection(children: selectedCourts),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 40),
+                        BookingOffersSection(
+                          offerCards: appliedOffers
+                              .map(
+                                (offer) => AppOfferCard(
+                                  title: offer.code,
+                                  description: offer.description,
+                                  isFullWidth: true,
+                                  onRemove: () => _removeOffer(offer),
+                                ),
+                              )
+                              .toList(),
+                          onSeeAll: _navigateToApplyCoupons,
+                          isLoading: _isPreparingCoupons,
+                          fullWidthCards: true,
+                        ),
+                        const SizedBox(height: 40),
+                        PriceBreakdownCard(breakdown: breakdown),
+                        const SizedBox(height: 24),
+                        const ImpactBanner(),
+                        AppDivider(verticalPadding: 40),
+                        VenueExpandableSection(
+                          title: 'Venue Rules',
+                          iconAsset: AppAssets.venueRules,
+                          child: VenueRulesSection(rules: _venueRules),
+                        ),
+                        const SizedBox(height: 24),
+                        VenueExpandableSection(
+                          title: 'Cancellation Policy',
+                          iconAsset: AppAssets.venueRules,
+                          child: AppText(
+                            _cancellationPolicy,
+                            color: AppColors.greyBorder,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        VenueExpandableSection(
+                          title: 'FAQs',
+                          iconAsset: AppAssets.faqs,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final faq in _faqs)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: AppText(
+                                    faq,
+                                    color: AppColors.greyBorder,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                    ),
+                  ),
+                ),
+                AppBottomActionRow(
+                  leftContent: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _openPaymentOptions(breakdown.totalAmount),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AppText.bold(
+                          formatInr(breakdown.totalAmount),
+                          color: AppColors.primary,
                           fontSize: 16,
                         ),
-                      ),
-                      const SizedBox(height: 24),
-                      VenueExpandableSection(
-                        title: 'FAQs',
-                        iconAsset: AppAssets.faqs,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            for (final faq in _faqs)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: AppText(
-                                  faq,
-                                  color: AppColors.greyBorder,
-                                  fontSize: 16,
-                                ),
+                            Flexible(
+                              child: AppText(
+                                _selectedPaymentMethod.title,
+                                color: AppColors.textPrimary,
+                                fontSize: 14,
+                                maxLines: 1,
                               ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(
+                              Icons.keyboard_arrow_down,
+                              color: AppColors.textPrimary,
+                              size: 18,
+                            ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
+                      ],
+                    ),
                   ),
+                  actionTitle: 'Pay Now',
+                  onActionTap: _isCreatingOrder ? null : _startPayment,
                 ),
-              ),
-              AppBottomActionRow(
-                leftContent: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () =>
-                      _openPaymentOptions(breakdown.totalAmount),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AppText.bold(
-                        formatInr(breakdown.totalAmount),
-                        color: AppColors.primary,
-                        fontSize: 16,
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: AppText(
-                              _selectedPaymentMethod.title,
-                              color: AppColors.textPrimary,
-                              fontSize: 14,
-                              maxLines: 1,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.keyboard_arrow_down,
-                            color: AppColors.textPrimary,
-                            size: 18,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                actionTitle: 'Pay Now',
-                onActionTap: _isCreatingOrder ? null : _startPayment,
-              ),
-            ],
+              ],
+            ),
           ),
-        )),
+        ),
         if (_showCelebration)
           Positioned.fill(
             child: IgnorePointer(

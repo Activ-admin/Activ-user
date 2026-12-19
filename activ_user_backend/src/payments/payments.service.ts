@@ -123,7 +123,7 @@ export class PaymentsService {
                 },
                 expiresAt: { gt: new Date() },
               },
-              include: { slot: true, booking: { include: { payments: true } } },
+              include: { slot: true, allocations: true, booking: { include: { payments: true } } },
             }),
           );
           if (!attempt)
@@ -164,6 +164,21 @@ export class PaymentsService {
                   totalPaise: quote.total,
                   financialSnapshot: quote.snapshot,
                   startsAt: attempt.slot.startsAt,
+                  participantCount: attempt.participantCount,
+                  resourceQuantity: attempt.resourceQuantity,
+                  occurrenceQuantity: attempt.occurrenceQuantity,
+                  durationMinutes: attempt.durationMinutes,
+                  bookingConfigVersion: attempt.bookingConfigVersion,
+                  chargeModelSnapshot: attempt.chargeModelSnapshot,
+                  pricingBasisSnapshot: attempt.pricingBasisSnapshot,
+                  allocations: {
+                    create: (attempt.allocations ?? []).map((allocation) => ({
+                      slotId: allocation.slotId,
+                      inventoryQuantity: allocation.inventoryQuantity,
+                      unitPricePaise: allocation.unitPricePaise,
+                      sortOrder: allocation.sortOrder,
+                    })),
+                  },
                 },
               });
           const payment =
@@ -402,7 +417,16 @@ export class PaymentsService {
         throw new BadRequestException("Payment order does not match");
       }
 
-      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${payment.booking.slotId}::uuid FOR UPDATE`;
+      const allocations = await (tx.bookingAllocation?.findMany({
+        where: { bookingId: payment.bookingId },
+        orderBy: { sortOrder: "asc" },
+      }) ?? Promise.resolve([]));
+      const capacityAllocations = allocations.length ? allocations : [{
+        slotId: payment.booking.slotId,
+        inventoryQuantity: 1,
+      }];
+      const lockIds = capacityAllocations.map((item) => item.slotId).sort();
+      await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
       const attempt = payment.booking.attemptId
         ? await tx.bookingAttempt.findUnique({
             where: { id: payment.booking.attemptId },
@@ -441,17 +465,19 @@ export class PaymentsService {
         return { payment: exceptionPayment, mismatch };
       }
 
-      const slotState = await tx.slot.findUnique({
-        where: { id: payment.booking.slotId },
-        select: { capacity: true, bookedQuantity: true },
+      const slotStates = await tx.slot.findMany({
+        where: { id: { in: lockIds } },
+        select: { id: true, capacity: true, bookedQuantity: true },
       });
-      const quantity = attempt?.quantity ?? 1;
       const shouldReserveSlot =
         payment.booking.status !== BookingStatus.CONFIRMED &&
         payment.booking.status !== BookingStatus.COMPLETED;
       if (
         shouldReserveSlot &&
-        (!slotState || slotState.bookedQuantity + quantity > slotState.capacity)
+        (slotStates.length !== lockIds.length || capacityAllocations.some((allocation) => {
+          const state = slotStates.find((item: any) => item.id === allocation.slotId);
+          return !state || state.bookedQuantity + allocation.inventoryQuantity > state.capacity;
+        }))
       ) {
         throw new ConflictException(
           "Slot capacity changed during payment confirmation",
@@ -479,10 +505,11 @@ export class PaymentsService {
         });
       }
       if (shouldReserveSlot) {
-        await tx.slot.update({
-          where: { id: payment.booking.slotId },
-          data: { bookedQuantity: { increment: quantity } },
-        });
+        for (const allocation of capacityAllocations)
+          await tx.slot.update({
+            where: { id: allocation.slotId },
+            data: { bookedQuantity: { increment: allocation.inventoryQuantity } },
+          });
       }
       if (attempt?.couponId) {
         await tx.couponRedemption.create({
@@ -1004,7 +1031,7 @@ export class PaymentsService {
           status: AttemptStatus.HELD,
           expiresAt: { gt: new Date() },
         },
-        include: { slot: true, booking: { include: { payments: true } } },
+        include: { slot: true, allocations: true, booking: { include: { payments: true } } },
       });
       if (!attempt)
         throw new ConflictException("Booking attempt is no longer valid");
@@ -1041,6 +1068,21 @@ export class PaymentsService {
               totalPaise: quote.total,
               financialSnapshot: quote.snapshot,
               startsAt: attempt.slot.startsAt,
+              participantCount: attempt.participantCount,
+              resourceQuantity: attempt.resourceQuantity,
+              occurrenceQuantity: attempt.occurrenceQuantity,
+              durationMinutes: attempt.durationMinutes,
+              bookingConfigVersion: attempt.bookingConfigVersion,
+              chargeModelSnapshot: attempt.chargeModelSnapshot,
+              pricingBasisSnapshot: attempt.pricingBasisSnapshot,
+              allocations: {
+                create: (attempt.allocations ?? []).map((allocation) => ({
+                  slotId: allocation.slotId,
+                  inventoryQuantity: allocation.inventoryQuantity,
+                  unitPricePaise: allocation.unitPricePaise,
+                  sortOrder: allocation.sortOrder,
+                })),
+              },
             },
           });
 
@@ -1078,22 +1120,27 @@ export class PaymentsService {
         where: { id: attempt.id },
         data: { status: AttemptStatus.CONSUMED },
       });
-      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${attempt.slotId}::uuid FOR UPDATE`;
-      const slotState = await tx.slot.findUnique({
-        where: { id: attempt.slotId },
-        select: { capacity: true, bookedQuantity: true },
+      const capacityAllocations = attempt.allocations?.length ? attempt.allocations : [{
+        slotId: attempt.slotId, inventoryQuantity: attempt.quantity,
+      }];
+      const lockIds = capacityAllocations.map((item) => item.slotId).sort();
+      await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
+      const slotStates = await tx.slot.findMany({
+        where: { id: { in: lockIds } },
+        select: { id: true, capacity: true, bookedQuantity: true },
       });
-      if (
-        !slotState ||
-        slotState.bookedQuantity + attempt.quantity > slotState.capacity
-      )
+      if (slotStates.length !== lockIds.length || capacityAllocations.some((allocation) => {
+        const state = slotStates.find((item) => item.id === allocation.slotId);
+        return !state || state.bookedQuantity + allocation.inventoryQuantity > state.capacity;
+      }))
         throw new ConflictException(
           "Slot capacity changed during payment confirmation",
         );
-      await tx.slot.update({
-        where: { id: attempt.slotId },
-        data: { bookedQuantity: { increment: attempt.quantity } },
-      });
+      for (const allocation of capacityAllocations)
+        await tx.slot.update({
+          where: { id: allocation.slotId },
+          data: { bookedQuantity: { increment: allocation.inventoryQuantity } },
+        });
       if (attempt.couponId)
         await tx.couponRedemption.create({
           data: {

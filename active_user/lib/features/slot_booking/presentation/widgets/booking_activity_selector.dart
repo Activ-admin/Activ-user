@@ -43,7 +43,7 @@ class BookingActivitySelector extends StatelessWidget {
                           iconPath,
                           width: 24,
                           height: 24,
-                          errorBuilder: (_, __, ___) => Icon(
+                          errorBuilder: (_, _, _) => Icon(
                             Icons.sports,
                             size: 22,
                             color: isSelected

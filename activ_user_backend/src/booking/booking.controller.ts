@@ -17,6 +17,7 @@ import {
   IsUUID,
   MaxLength,
   Min,
+  Max,
 } from "class-validator";
 import { AuthenticatedUser, CurrentUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -31,9 +32,38 @@ class CreateAttemptDto {
   quantity!: number;
 }
 
+class CreateDynamicAttemptDto {
+  @IsUUID()
+  serviceId!: string;
+
+  @IsUUID()
+  startSlotId!: string;
+
+  @IsInt() @Min(1) @Max(1440)
+  durationMinutes!: number;
+
+  @IsInt() @Min(1)
+  participantCount!: number;
+
+  @IsInt() @Min(1)
+  resourceQuantity!: number;
+
+  @IsOptional() @IsInt() @Min(1)
+  occurrenceQuantity?: number;
+
+  @IsInt() @Min(1)
+  configVersion!: number;
+}
+
 class RescheduleBookingDto {
   @IsUUID()
   slotId!: string;
+}
+
+class RescheduleDynamicBookingDto {
+  @IsUUID() serviceId!: string;
+  @IsUUID() startSlotId!: string;
+  @IsInt() @Min(1) configVersion!: number;
 }
 
 class CancelBookingDto {
@@ -91,6 +121,16 @@ export class BookingController {
     return this.booking.createAttempt(user.id, key, dto.slotId, dto.quantity);
   }
 
+  @Post("booking-attempts/v2")
+  @UseGuards(JwtAuthGuard)
+  createDynamicAttempt(
+    @CurrentUser() user: AuthenticatedUser,
+    @Headers("idempotency-key") key: string,
+    @Body() dto: CreateDynamicAttemptDto,
+  ) {
+    return this.booking.createDynamicAttempt(user.id, key, dto);
+  }
+
   @Get("booking-attempts/:attemptId")
   @UseGuards(JwtAuthGuard)
   getAttempt(
@@ -139,6 +179,17 @@ export class BookingController {
     @Body() dto: RescheduleBookingDto,
   ) {
     return this.booking.reschedule(user.id, bookingId, key, dto.slotId);
+  }
+
+  @Post("bookings/:bookingId/reschedule/v2")
+  @UseGuards(JwtAuthGuard)
+  rescheduleDynamic(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("bookingId") bookingId: string,
+    @Headers("idempotency-key") key: string,
+    @Body() dto: RescheduleDynamicBookingDto,
+  ) {
+    return this.booking.rescheduleDynamic(user.id, bookingId, key, dto);
   }
 
   @Post("bookings/:bookingId/cancel")

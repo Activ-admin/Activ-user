@@ -23,6 +23,7 @@ import { MediaModule } from "./media/media.module";
 import { WebsiteModule } from "./website/website.module";
 import { ScheduleModule } from "@nestjs/schedule";
 import { validateRazorpayXCredentialMode } from "./payments/razorpayx-config";
+import { partnerPolicyScopeApproved } from "./booking/financial-policy-config";
 
 @Module({
   imports: [
@@ -31,6 +32,9 @@ import { validateRazorpayXCredentialMode } from "./payments/razorpayx-config";
       cache: true,
       ignoreEnvFile: process.env.NODE_ENV === "production",
       validate: (config) => {
+        partnerPolicyScopeApproved(
+          config.FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED,
+        );
         const required = [
           "DATABASE_URL",
           "JWT_ACCESS_SECRET",

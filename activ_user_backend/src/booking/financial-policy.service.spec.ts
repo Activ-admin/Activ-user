@@ -46,13 +46,53 @@ describe("financial policy inheritance", () => {
         ? { ...policy(where.policyType, 350), scope: FinancialPolicyScope.PARTNER }
         : null,
     ));
-    const result = await new FinancialPolicyService().resolveForVenue(
+    const result = await new FinancialPolicyService({
+      get: jest.fn().mockReturnValue("true"),
+    } as any).resolveForVenue(
       { financialPolicyRevision: { findFirst } } as any,
       "venue-id", "partner-id",
       { countryCode: "IN", stateCode: "RJ", cityCode: "Jaipur" },
     );
     expect(result.partnerCommission.scope).toBe(FinancialPolicyScope.PARTNER);
     expect(result.customerPlatformFee.scope).toBe(FinancialPolicyScope.PARTNER);
+  });
+
+  it.each([undefined, "", "false"])(
+    "fails closed when partner scope approval is %p",
+    async (configured) => {
+      const findFirst = jest.fn(({ where }: any) =>
+        Promise.resolve(
+          where.scope === FinancialPolicyScope.GLOBAL
+            ? policy(where.policyType, 200)
+            : null,
+        ),
+      );
+      const service = new FinancialPolicyService({
+        get: jest.fn().mockReturnValue(configured),
+      } as any);
+      await service.resolveForVenue(
+        { financialPolicyRevision: { findFirst } } as any,
+        "venue-id",
+        "partner-id",
+        null,
+      );
+      expect(findFirst).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ scope: FinancialPolicyScope.PARTNER }),
+        }),
+      );
+    },
+  );
+
+  it("rejects malformed partner scope approval configuration", async () => {
+    const service = new FinancialPolicyService({
+      get: jest.fn().mockReturnValue("TRUE"),
+    } as any);
+    await expect(
+      service.resolveForVenue({} as any, "venue", "partner", null),
+    ).rejects.toThrow(
+      "FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED must be true or false",
+    );
   });
 });
 

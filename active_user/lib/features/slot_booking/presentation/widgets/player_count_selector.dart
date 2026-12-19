@@ -7,20 +7,29 @@ import 'package:activ_user_app/shared/widgets/app_gradient_container.dart';
 class PlayerCountSelector extends StatelessWidget {
   final int selectedCount;
   final ValueChanged<int> onCountSelected;
+  final int minCount;
+  final int maxCount;
+  final String title;
 
   const PlayerCountSelector({
     super.key,
     required this.selectedCount,
     required this.onCountSelected,
+    this.minCount = 1,
+    this.maxCount = 30,
+    this.title = 'How many players will join ?',
   });
 
   @override
   Widget build(BuildContext context) {
-    final counts = List.generate(30, (index) => index + 1);
+    final counts = List.generate(
+      maxCount - minCount + 1,
+      (index) => index + minCount,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SubSectionHeader(title: 'How many players will join ?'),
+        SubSectionHeader(title: title),
         const SizedBox(height: 16),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,

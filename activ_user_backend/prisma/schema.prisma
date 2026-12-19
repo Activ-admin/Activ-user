@@ -203,6 +203,33 @@ enum PartnerServiceQuestionType {
   DATE
 }
 
+enum ChargeModel {
+  FLAT
+  PER_PERSON
+  PER_UNIT
+}
+
+enum BookingMode {
+  EXCLUSIVE_RESOURCE
+  SHARED_CAPACITY
+}
+
+enum PricingBasis {
+  SLOT
+  HOUR
+  ENTRY
+  SESSION
+  ROUND
+  RIDE
+  GAME
+  PACKAGE
+}
+
+enum InventoryType {
+  RESOURCE
+  PARTICIPANT
+}
+
 model User {
   id                  String           @id @default(uuid()) @db.Uuid
   phoneE164           String           @unique @map("phone_e164")
@@ -571,45 +598,68 @@ model PartnerVenueImage {
 }
 
 model PartnerServiceCategory {
-  id          String                    @id @default(uuid()) @db.Uuid
-  slug        String                    @unique
-  name        String
-  description String?
-  status      PartnerVenueServiceStatus @default(PENDING)
-  sortOrder   Int                       @default(0) @map("sort_order")
-  createdAt   DateTime                  @default(now()) @map("created_at")
-  updatedAt   DateTime                  @updatedAt @map("updated_at")
-  services    PartnerVenueService[]
-  questions   PartnerServiceQuestion[]
+  id                        String                    @id @default(uuid()) @db.Uuid
+  slug                      String                    @unique
+  name                      String
+  description               String?
+  status                    PartnerVenueServiceStatus @default(PENDING)
+  sortOrder                 Int                       @default(0) @map("sort_order")
+  createdAt                 DateTime                  @default(now()) @map("created_at")
+  updatedAt                 DateTime                  @updatedAt @map("updated_at")
+  services                  PartnerVenueService[]
+  questions                 PartnerServiceQuestion[]
+  bookingConfigDefaults     Json                      @default("{}") @map("booking_config_defaults")
+  bookingConfigRestrictions Json                      @default("{}") @map("booking_config_restrictions")
 
   @@index([status, sortOrder])
   @@map("partner_service_categories")
 }
 
 model PartnerVenueService {
-  id                 String                     @id @default(uuid()) @db.Uuid
-  venueId            String                     @map("venue_id") @db.Uuid
-  facilityId         String?                    @map("facility_id") @db.Uuid
-  serviceCategoryId  String                     @map("service_category_id") @db.Uuid
-  title              String
-  description        String?
-  durationMinutes    Int?                       @map("duration_minutes")
-  pricePerHourPaise  BigInt?                    @map("price_per_hour_paise")
-  status             PartnerVenueServiceStatus  @default(DRAFT)
-  isActive           Boolean                    @default(true) @map("is_active")
-  onboardingData     Json                       @default("{}") @map("onboarding_data")
-  reviewedBy         String?                    @map("reviewed_by") @db.Uuid
-  approvedBy         String?                    @map("approved_by") @db.Uuid
-  approvedAt         DateTime?                  @map("approved_at")
-  rejectionReason    String?                    @map("rejection_reason")
-  createdAt          DateTime                   @default(now()) @map("created_at")
-  updatedAt          DateTime                   @updatedAt @map("updated_at")
-  venue              Venue                      @relation(fields: [venueId], references: [id], onDelete: Cascade)
-  facility           Facility?                  @relation(fields: [facilityId], references: [id], onDelete: SetNull)
-  serviceCategory    PartnerServiceCategory     @relation(fields: [serviceCategoryId], references: [id], onDelete: Restrict)
-  questions          PartnerServiceQuestion[]
-  answers            PartnerVenueAnswer[]
-  walkInReservations PartnerWalkInReservation[]
+  id                         String                     @id @default(uuid()) @db.Uuid
+  venueId                    String                     @map("venue_id") @db.Uuid
+  facilityId                 String?                    @map("facility_id") @db.Uuid
+  serviceCategoryId          String                     @map("service_category_id") @db.Uuid
+  title                      String
+  description                String?
+  durationMinutes            Int?                       @map("duration_minutes")
+  minDurationMinutes         Int?                       @map("min_duration_minutes")
+  maxDurationMinutes         Int?                       @map("max_duration_minutes")
+  capacity                   Int?
+  pricePerHourPaise          BigInt?                    @map("price_per_hour_paise")
+  status                     PartnerVenueServiceStatus  @default(DRAFT)
+  isActive                   Boolean                    @default(true) @map("is_active")
+  onboardingData             Json                       @default("{}") @map("onboarding_data")
+  reviewedBy                 String?                    @map("reviewed_by") @db.Uuid
+  approvedBy                 String?                    @map("approved_by") @db.Uuid
+  approvedAt                 DateTime?                  @map("approved_at")
+  rejectionReason            String?                    @map("rejection_reason")
+  createdAt                  DateTime                   @default(now()) @map("created_at")
+  updatedAt                  DateTime                   @updatedAt @map("updated_at")
+  venue                      Venue                      @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  facility                   Facility?                  @relation(fields: [facilityId], references: [id], onDelete: SetNull)
+  serviceCategory            PartnerServiceCategory     @relation(fields: [serviceCategoryId], references: [id], onDelete: Restrict)
+  questions                  PartnerServiceQuestion[]
+  answers                    PartnerVenueAnswer[]
+  walkInReservations         PartnerWalkInReservation[]
+  bookingConfigEnabled       Boolean                    @default(false) @map("booking_config_enabled")
+  bookingConfigVersion       Int                        @default(1) @map("booking_config_version")
+  chargeModel                ChargeModel?               @map("charge_model")
+  bookingMode                BookingMode?               @map("booking_mode")
+  pricingBasis               PricingBasis?              @map("pricing_basis")
+  inventoryType              InventoryType?             @map("inventory_type")
+  resourceType               String?                    @map("resource_type")
+  resourceLabelSingular      String?                    @map("resource_label_singular")
+  resourceLabelPlural        String?                    @map("resource_label_plural")
+  resourceCount              Int?                       @map("resource_count")
+  minParticipants            Int?                       @map("min_participants")
+  maxParticipants            Int?                       @map("max_participants")
+  maxParticipantsPerResource Int?                       @map("max_participants_per_resource")
+  minResourceQuantity        Int?                       @map("min_resource_quantity")
+  maxResourceQuantity        Int?                       @map("max_resource_quantity")
+  baseSlotMinutes            Int?                       @map("base_slot_minutes")
+  durationIncrementMinutes   Int?                       @map("duration_increment_minutes")
+  billingIntervalMinutes     Int?                       @map("billing_interval_minutes")
 
   @@index([venueId, status])
   @@index([facilityId, status])
@@ -679,43 +729,69 @@ model PartnerVenueUpdateRequest {
 }
 
 model Slot {
-  id             String           @id @default(uuid()) @db.Uuid
-  facilityId     String           @map("facility_id") @db.Uuid
-  startsAt       DateTime         @map("starts_at")
-  endsAt         DateTime         @map("ends_at")
-  capacity       Int
-  bookedQuantity Int              @default(0) @map("booked_quantity")
-  status         SlotStatus       @default(AVAILABLE)
-  pricePaise     BigInt           @map("price_paise")
-  facility       Facility         @relation(fields: [facilityId], references: [id], onDelete: Cascade)
-  attempts       BookingAttempt[]
-  bookings       Booking[]
+  id                 String                     @id @default(uuid()) @db.Uuid
+  facilityId         String                     @map("facility_id") @db.Uuid
+  startsAt           DateTime                   @map("starts_at")
+  endsAt             DateTime                   @map("ends_at")
+  capacity           Int
+  bookedQuantity     Int                        @default(0) @map("booked_quantity")
+  status             SlotStatus                 @default(AVAILABLE)
+  pricePaise         BigInt                     @map("price_paise")
+  facility           Facility                   @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  attempts           BookingAttempt[]
+  bookings           Booking[]
+  attemptAllocations BookingAttemptAllocation[]
+  bookingAllocations BookingAllocation[]
 
   @@index([facilityId, startsAt, status])
   @@map("slots")
 }
 
 model BookingAttempt {
-  id             String        @id @default(uuid()) @db.Uuid
-  userId         String        @map("user_id") @db.Uuid
-  slotId         String        @map("slot_id") @db.Uuid
-  quantity       Int
-  status         AttemptStatus @default(HELD)
-  expiresAt      DateTime      @map("expires_at")
-  idempotencyKey String        @map("idempotency_key")
-  quoteSnapshot  Json          @map("quote_snapshot")
-  couponId       String?       @map("coupon_id") @db.Uuid
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
-  user           User          @relation(fields: [userId], references: [id])
-  slot           Slot          @relation(fields: [slotId], references: [id])
-  booking        Booking?
-  coupon         Coupon?       @relation(fields: [couponId], references: [id])
+  id                   String                     @id @default(uuid()) @db.Uuid
+  userId               String                     @map("user_id") @db.Uuid
+  slotId               String                     @map("slot_id") @db.Uuid
+  quantity             Int
+  status               AttemptStatus              @default(HELD)
+  expiresAt            DateTime                   @map("expires_at")
+  idempotencyKey       String                     @map("idempotency_key")
+  quoteSnapshot        Json                       @map("quote_snapshot")
+  couponId             String?                    @map("coupon_id") @db.Uuid
+  createdAt            DateTime                   @default(now()) @map("created_at")
+  updatedAt            DateTime                   @updatedAt @map("updated_at")
+  user                 User                       @relation(fields: [userId], references: [id])
+  slot                 Slot                       @relation(fields: [slotId], references: [id])
+  booking              Booking?
+  coupon               Coupon?                    @relation(fields: [couponId], references: [id])
+  participantCount     Int?                       @map("participant_count")
+  resourceQuantity     Int?                       @map("resource_quantity")
+  occurrenceQuantity   Int?                       @map("occurrence_quantity")
+  durationMinutes      Int?                       @map("duration_minutes")
+  bookingConfigVersion Int?                       @map("booking_config_version")
+  chargeModelSnapshot  ChargeModel?               @map("charge_model_snapshot")
+  pricingBasisSnapshot PricingBasis?              @map("pricing_basis_snapshot")
+  allocations          BookingAttemptAllocation[]
 
   @@unique([userId, idempotencyKey])
   @@index([expiresAt, status])
   @@index([slotId, status, expiresAt])
   @@map("booking_attempts")
+}
+
+model BookingAttemptAllocation {
+  id                String         @id @default(uuid()) @db.Uuid
+  attemptId         String         @map("attempt_id") @db.Uuid
+  slotId            String         @map("slot_id") @db.Uuid
+  inventoryQuantity Int            @map("inventory_quantity")
+  unitPricePaise    BigInt         @map("unit_price_paise")
+  sortOrder         Int            @map("sort_order")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  attempt           BookingAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  slot              Slot           @relation(fields: [slotId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, slotId])
+  @@index([slotId])
+  @@map("booking_attempt_allocations")
 }
 
 model Coupon {
@@ -753,46 +829,71 @@ model CouponRedemption {
 }
 
 model Booking {
-  id                 String                     @id @default(uuid()) @db.Uuid
+  id                   String                     @id @default(uuid()) @db.Uuid
   // API compatibility name. The shared database's canonical field is
   // bookings.booking_reference; Flutter clients continue reading publicCode.
-  publicCode         String                     @unique @map("booking_reference")
+  publicCode           String                     @unique @map("booking_reference")
   // Kept populated while the shared table still enforces NOT NULL on the
   // legacy column. It is never exposed as the booking reference.
-  legacyPublicCode   String                     @unique @map("public_code")
-  userId             String                     @map("user_id") @db.Uuid
-  slotId             String                     @map("slot_id") @db.Uuid
-  attemptId          String?                    @unique @map("attempt_id") @db.Uuid
-  status             BookingStatus              @default(PENDING_PAYMENT)
-  policyVersion      String                     @map("policy_version")
-  subtotalPaise      BigInt                     @map("subtotal_paise")
-  discountPaise      BigInt                     @default(0) @map("discount_paise")
-  totalPaise         BigInt                     @map("total_paise")
-  financialSnapshot  Json                       @default("{}") @map("financial_snapshot")
-  rescheduleCount    Int                        @default(0) @map("reschedule_count")
-  startsAt           DateTime                   @map("starts_at")
-  paymentDeadline    DateTime?                  @map("payment_deadline")
-  checkedInAt        DateTime?                  @map("checked_in_at")
-  createdAt          DateTime                   @default(now()) @map("created_at")
-  updatedAt          DateTime                   @updatedAt @map("updated_at")
-  user               User                       @relation(fields: [userId], references: [id])
-  slot               Slot                       @relation(fields: [slotId], references: [id])
-  attempt            BookingAttempt?            @relation(fields: [attemptId], references: [id])
-  payments           Payment[]
-  reviews            Review[]
-  events             BookingEvent[]
-  refunds            Refund[]
-  notifications      Notification[]
-  supportTickets     SupportTicket[]
-  walkInReservations PartnerWalkInReservation[]
+  legacyPublicCode     String                     @unique @map("public_code")
+  userId               String                     @map("user_id") @db.Uuid
+  slotId               String                     @map("slot_id") @db.Uuid
+  attemptId            String?                    @unique @map("attempt_id") @db.Uuid
+  status               BookingStatus              @default(PENDING_PAYMENT)
+  policyVersion        String                     @map("policy_version")
+  subtotalPaise        BigInt                     @map("subtotal_paise")
+  discountPaise        BigInt                     @default(0) @map("discount_paise")
+  totalPaise           BigInt                     @map("total_paise")
+  financialSnapshot    Json                       @default("{}") @map("financial_snapshot")
+  rescheduleCount      Int                        @default(0) @map("reschedule_count")
+  startsAt             DateTime                   @map("starts_at")
+  paymentDeadline      DateTime?                  @map("payment_deadline")
+  checkedInAt          DateTime?                  @map("checked_in_at")
+  createdAt            DateTime                   @default(now()) @map("created_at")
+  updatedAt            DateTime                   @updatedAt @map("updated_at")
+  user                 User                       @relation(fields: [userId], references: [id])
+  slot                 Slot                       @relation(fields: [slotId], references: [id])
+  attempt              BookingAttempt?            @relation(fields: [attemptId], references: [id])
+  payments             Payment[]
+  reviews              Review[]
+  events               BookingEvent[]
+  refunds              Refund[]
+  notifications        Notification[]
+  supportTickets       SupportTicket[]
+  walkInReservations   PartnerWalkInReservation[]
+  participantCount     Int?                       @map("participant_count")
+  resourceQuantity     Int?                       @map("resource_quantity")
+  occurrenceQuantity   Int?                       @map("occurrence_quantity")
+  durationMinutes      Int?                       @map("duration_minutes")
+  bookingConfigVersion Int?                       @map("booking_config_version")
+  chargeModelSnapshot  ChargeModel?               @map("charge_model_snapshot")
+  pricingBasisSnapshot PricingBasis?              @map("pricing_basis_snapshot")
+  allocations          BookingAllocation[]
 
   @@index([userId, startsAt])
   @@index([slotId, status])
   @@map("bookings")
 }
 
+model BookingAllocation {
+  id                String   @id @default(uuid()) @db.Uuid
+  bookingId         String   @map("booking_id") @db.Uuid
+  slotId            String   @map("slot_id") @db.Uuid
+  inventoryQuantity Int      @map("inventory_quantity")
+  unitPricePaise    BigInt   @map("unit_price_paise")
+  sortOrder         Int      @map("sort_order")
+  createdAt         DateTime @default(now()) @map("created_at")
+  booking           Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  slot              Slot     @relation(fields: [slotId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, slotId])
+  @@index([slotId])
+  @@map("booking_allocations")
+}
+
 model PartnerWalkInReservation {
   id                   String                         @id @default(uuid()) @db.Uuid
+  bookingReference     String                         @unique @default(dbgenerated("generate_walk_in_booking_reference()")) @map("booking_reference")
   partnerId            String                         @map("partner_id") @db.Uuid
   venueId              String                         @map("venue_id") @db.Uuid
   facilityId           String?                        @map("facility_id") @db.Uuid
@@ -801,6 +902,7 @@ model PartnerWalkInReservation {
   participantName      String?                        @map("participant_name")
   participantPhoneE164 String?                        @map("participant_phone_e164")
   participantCount     Int                            @default(1) @map("participant_count")
+  resourceQuantity     Int                            @default(1) @map("resource_quantity")
   startsAt             DateTime                       @map("starts_at")
   endsAt               DateTime                       @map("ends_at")
   amountPaise          BigInt?                        @map("amount_paise")

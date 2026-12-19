@@ -19,6 +19,8 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED
+        value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET

@@ -677,6 +677,39 @@ class ActivApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> createDynamicBookingAttempt({
+    required String serviceId,
+    required String startSlotId,
+    required int durationMinutes,
+    required int participantCount,
+    required int resourceQuantity,
+    int occurrenceQuantity = 1,
+    required int configVersion,
+  }) async {
+    if (_useMockAppData) {
+      return _mockData(
+        () => MockActivData.createBookingAttempt(startSlotId, resourceQuantity),
+      );
+    }
+    await _ensureAccessTokenForAuthenticatedRequest();
+    return _data(
+      await _send(
+        'POST',
+        '/booking-attempts/v2',
+        body: {
+          'serviceId': serviceId,
+          'startSlotId': startSlotId,
+          'durationMinutes': durationMinutes,
+          'participantCount': participantCount,
+          'resourceQuantity': resourceQuantity,
+          'occurrenceQuantity': occurrenceQuantity,
+          'configVersion': configVersion,
+        },
+        idempotencyKey: _key(),
+      ),
+    );
+  }
+
   Future<Map<String, dynamic>> createPaymentOrder(String attemptId) async {
     if (_useMockAppData) {
       return _mockData(() => MockActivData.createPaymentOrder(attemptId));
@@ -765,6 +798,32 @@ class ActivApiClient {
       }
       rethrow;
     }
+  }
+
+  Future<Map<String, dynamic>> rescheduleDynamicBooking({
+    required String bookingId,
+    required String serviceId,
+    required String startSlotId,
+    required int configVersion,
+  }) async {
+    if (_useMockAppData) {
+      return _mockData(
+        () => MockActivData.rescheduleBooking(bookingId, startSlotId),
+      );
+    }
+    await _ensureAccessTokenForAuthenticatedRequest();
+    return _data(
+      await _send(
+        'POST',
+        '/bookings/$bookingId/reschedule/v2',
+        body: {
+          'serviceId': serviceId,
+          'startSlotId': startSlotId,
+          'configVersion': configVersion,
+        },
+        idempotencyKey: _key(),
+      ),
+    );
   }
 
   Future<Map<String, dynamic>> cancelBooking(

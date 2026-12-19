@@ -939,7 +939,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       WHERE refund.status = 'PROCESSED'
       ON CONFLICT (exception_key) DO UPDATE SET
         category = EXCLUDED.category, severity = EXCLUDED.severity,
-        details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+        details = EXCLUDED.details`;
     await this.prisma.$executeRaw`
       UPDATE settlement_batches batch SET status = 'HELD',
         hold_reason = 'REFUND_AFTER_ALLOCATION', updated_at = now()
@@ -962,8 +962,17 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       FROM refunds refund JOIN settlement_allocations allocation ON allocation.booking_id = refund.booking_id
       JOIN settlement_batches batch ON batch.id = allocation.batch_id
       WHERE refund.status IN ('PENDING','PROCESSING','PROCESSED','EXCEPTION_REVIEW')
-      ON CONFLICT (exception_key) DO UPDATE SET category = EXCLUDED.category,
-        severity = EXCLUDED.severity, details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+      ON CONFLICT (exception_key) DO UPDATE SET
+        status = CASE
+          WHEN financial_exceptions.category IS DISTINCT FROM EXCLUDED.category
+            OR financial_exceptions.severity IS DISTINCT FROM EXCLUDED.severity
+          THEN 'OPEN' ELSE financial_exceptions.status END,
+        resolved_at = CASE
+          WHEN financial_exceptions.category IS DISTINCT FROM EXCLUDED.category
+            OR financial_exceptions.severity IS DISTINCT FROM EXCLUDED.severity
+          THEN NULL ELSE financial_exceptions.resolved_at END,
+        category = EXCLUDED.category, severity = EXCLUDED.severity,
+        details = EXCLUDED.details`;
   }
 
   private async monitorEligibility(): Promise<void> {

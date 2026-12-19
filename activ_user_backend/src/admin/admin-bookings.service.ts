@@ -95,6 +95,13 @@ export class AdminBookingsService {
           totalPaise: true,
           policyVersion: true,
           startsAt: true,
+          participantCount: true,
+          resourceQuantity: true,
+          occurrenceQuantity: true,
+          durationMinutes: true,
+          chargeModelSnapshot: true,
+          pricingBasisSnapshot: true,
+          bookingConfigVersion: true,
           rescheduleCount: true,
           createdAt: true,
           updatedAt: true,
@@ -151,6 +158,23 @@ export class AdminBookingsService {
                       },
                     },
                   },
+                },
+              },
+            },
+          },
+          allocations: {
+            orderBy: { sortOrder: "asc" },
+            select: {
+              id: true,
+              inventoryQuantity: true,
+              unitPricePaise: true,
+              sortOrder: true,
+              slot: {
+                select: {
+                  id: true,
+                  startsAt: true,
+                  endsAt: true,
+                  status: true,
                 },
               },
             },
@@ -234,6 +258,10 @@ export class AdminBookingsService {
         ...booking.slot,
         pricePaise: booking.slot.pricePaise.toString(),
       },
+      allocations: booking.allocations.map((allocation) => ({
+        ...allocation,
+        unitPricePaise: allocation.unitPricePaise.toString(),
+      })),
       attempt: booking.attempt
         ? {
             ...booking.attempt,
