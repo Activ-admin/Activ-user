@@ -44,23 +44,32 @@ class RefundStatusBottomSheet extends StatelessWidget {
     final venueName = venue['name']?.toString() ?? 'ACTIV Venue';
     final address = venue['cityCode']?.toString() ?? 'Indore';
 
-    final bool isCompleted =
+    final bool isProviderProcessed =
         status == 'COMPLETED' ||
         status == 'SUCCEEDED' ||
         status == 'CAPTURED' ||
         status == 'PROCESSED' ||
         status == 'REFUNDED';
 
-    final bool isInitiated = status == 'INITIATED' || status == 'PROCESSING';
+    final bool isInitiated =
+        status == 'INITIATED' || status == 'PROCESSING' || isProviderProcessed;
+    final bool isFailed = status == 'FAILED';
+    final bool isUnderReview = status == 'EXCEPTION_REVIEW';
 
     final String statusLabel;
     final Color statusColor;
-    if (status == 'FAILED') {
+    if (isFailed) {
       statusLabel = 'Failed';
       statusColor = AppColors.errorRed;
-    } else if (isCompleted) {
+    } else if (isProviderProcessed) {
       statusLabel = 'Completed';
       statusColor = AppColors.primary;
+    } else if (isUnderReview) {
+      statusLabel = 'Under review';
+      statusColor = Colors.orange;
+    } else if (status == 'PENDING') {
+      statusLabel = 'Queued';
+      statusColor = Colors.orange;
     } else {
       statusLabel = 'Processing';
       statusColor = Colors.orange;
@@ -68,6 +77,9 @@ class RefundStatusBottomSheet extends StatelessWidget {
 
     final String dateStr = refund['createdAt']?.toString() ?? '';
     final DateTime? createdAt = DateTime.tryParse(dateStr);
+    final DateTime? processedAt = DateTime.tryParse(
+      refund['updatedAt']?.toString() ?? '',
+    );
     final String formattedDate = createdAt != null
         ? formatIndiaDate(createdAt, 'd MMM yyyy')
         : formatIndiaDate(DateTime.now(), 'd MMM yyyy');
@@ -134,33 +146,47 @@ class RefundStatusBottomSheet extends StatelessWidget {
                 const AppDivider(verticalPadding: 0),
                 const SizedBox(height: 16),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    AppText.small(
-                      'Booking ID',
-                      color: AppColors.grey99,
-                      fontSize: 14,
+                    Expanded(
+                      child: AppText.small(
+                        'Booking ID',
+                        color: AppColors.grey99,
+                        fontSize: 14,
+                      ),
                     ),
-                    AppText.medium(
-                      bookingId,
-                      color: AppColors.greyBorder,
-                      fontSize: 14,
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: AppText.medium(
+                        bookingId,
+                        color: AppColors.greyBorder,
+                        fontSize: 14,
+                        textAlign: TextAlign.right,
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    AppText.bold(
-                      'Amount',
-                      color: AppColors.textPrimary,
-                      fontSize: 16,
+                    Expanded(
+                      child: AppText.bold(
+                        'Amount',
+                        color: AppColors.textPrimary,
+                        fontSize: 16,
+                      ),
                     ),
-                    AppText.bold(
-                      '₹$amount',
-                      color: AppColors.textPrimary,
-                      fontSize: 16,
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: AppText.bold(
+                        '₹$amount',
+                        color: AppColors.textPrimary,
+                        fontSize: 16,
+                        textAlign: TextAlign.right,
+                      ),
                     ),
                   ],
                 ),
@@ -173,26 +199,45 @@ class RefundStatusBottomSheet extends StatelessWidget {
           _buildTimelineStep(
             title: 'Activ has initiated your refund',
             subtitle: null,
-            statusText: isInitiated || isCompleted ? 'Completed' : 'Pending',
-            dateText: isInitiated || isCompleted ? formattedDate : null,
-            isCompleted: isInitiated || isCompleted,
+            statusText: isFailed
+                ? 'Failed'
+                : isUnderReview
+                ? 'Under review'
+                : isInitiated
+                ? 'Completed'
+                : 'Queued',
+            dateText: isInitiated ? formattedDate : null,
+            isCompleted: isInitiated,
             isLast: false,
           ),
           _buildTimelineStep(
-            title: 'Bank UPI has processed your refund',
+            title: 'Refund provider processed your refund',
             subtitle: null,
-            statusText: isCompleted ? 'Completed' : 'Pending',
-            dateText: isCompleted ? formattedDate : null,
-            isCompleted: isCompleted,
+            statusText: isFailed
+                ? 'Failed'
+                : isUnderReview
+                ? 'Under review'
+                : isProviderProcessed
+                ? 'Completed'
+                : status == 'PROCESSING'
+                ? 'Processing'
+                : 'Pending',
+            dateText: isProviderProcessed
+                ? formatIndiaDate(
+                    processedAt ?? createdAt ?? DateTime.now(),
+                    'd MMM yyyy',
+                  )
+                : null,
+            isCompleted: isProviderProcessed,
             isLast: false,
           ),
           _buildTimelineStep(
-            title: 'Refund successfully credited to account.',
+            title: 'Refund credit to your account',
             subtitle:
                 'We are working on your refund. It may take some hours to credit the refund amount to your account.',
-            statusText: isCompleted ? 'Completed' : 'Pending',
-            dateText: isCompleted ? formattedDate : null,
-            isCompleted: isCompleted,
+            statusText: isProviderProcessed ? 'Pending bank credit' : 'Pending',
+            dateText: null,
+            isCompleted: false,
             isLast: true,
           ),
 
@@ -271,19 +316,27 @@ class RefundStatusBottomSheet extends StatelessWidget {
                   ],
                   const SizedBox(height: 4),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      AppText.medium(
-                        statusText,
-                        color: statusColor,
-                        fontSize: 12,
-                      ),
-                      if (dateText != null)
-                        AppText.small(
-                          dateText,
-                          color: AppColors.grey85,
+                      Expanded(
+                        child: AppText.medium(
+                          statusText,
+                          color: statusColor,
                           fontSize: 12,
                         ),
+                      ),
+                      if (dateText != null) ...[
+                        const SizedBox(width: 12),
+                        Flexible(
+                          child: AppText.small(
+                            dateText,
+                            color: AppColors.grey85,
+                            fontSize: 12,
+                            textAlign: TextAlign.right,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ],

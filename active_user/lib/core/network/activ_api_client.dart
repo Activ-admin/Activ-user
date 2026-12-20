@@ -868,6 +868,8 @@ class ActivApiClient {
   Future<Map<String, dynamic>> cancelBooking(
     String bookingId, {
     String? reason,
+    bool? previewRefundEligible,
+    bool? acceptChangedOutcome,
   }) async {
     if (_useMockAppData) {
       return _mockData(
@@ -880,7 +882,11 @@ class ActivApiClient {
         await _send(
           'POST',
           '/bookings/$bookingId/cancel',
-          body: {'reason': reason},
+          body: {
+            'reason': reason,
+            'previewRefundEligible': ?previewRefundEligible,
+            'acceptChangedOutcome': ?acceptChangedOutcome,
+          },
           idempotencyKey: _key(),
         ),
       );
@@ -892,6 +898,20 @@ class ActivApiClient {
       }
       rethrow;
     }
+  }
+
+  Future<Map<String, dynamic>> getCancellationPreview(String bookingId) async {
+    if (_useMockAppData) {
+      return {
+        'cancellationAllowed': true,
+        'refundEligible': true,
+        'reasonCode': 'ELIGIBLE',
+      };
+    }
+    await _ensureAccessTokenForAuthenticatedRequest();
+    return _data(
+      await _send('GET', '/bookings/$bookingId/cancellation-preview'),
+    );
   }
 
   Future<Map<String, dynamic>> submitReview(

@@ -20,6 +20,7 @@ import 'package:intl/intl.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
 
 import 'package:activ_user_app/shared/widgets/app_background.dart';
+
 class RescheduleBookingScreen extends StatefulWidget {
   final bool isCancelMode;
   final String? bookingId;
@@ -39,8 +40,10 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   bool _isConfirmed = false;
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _acceptChangedOutcome = false;
   String? _error;
   Map<String, dynamic>? _booking;
+  Map<String, dynamic>? _cancellationPreview;
   List<String>? _policyRules;
   bool _policyLoading = true;
 
@@ -61,9 +64,7 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   }
 
   Future<void> _loadPolicy() async {
-    final type = widget.isCancelMode
-        ? 'cancellation-policy'
-        : 'booking-policy';
+    final type = widget.isCancelMode ? 'cancellation-policy' : 'booking-policy';
     try {
       final policy = await ActivApiClient.instance.getPolicy(type);
       final body = policy['body']?.toString() ?? '';
@@ -80,9 +81,9 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     } catch (_) {
       if (mounted) {
         setState(() {
-        _policyRules = null;
-        _policyLoading = false;
-      });
+          _policyRules = null;
+          _policyLoading = false;
+        });
       }
     }
   }
@@ -103,7 +104,17 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     try {
       final booking = await ActivApiClient.instance.getBooking(bookingId);
       if (!mounted) return;
-      setState(() => _booking = booking);
+      Map<String, dynamic>? preview;
+      if (widget.isCancelMode) {
+        preview = await ActivApiClient.instance.getCancellationPreview(
+          bookingId,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _booking = booking;
+        _cancellationPreview = preview;
+      });
     } on ActivApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -145,7 +156,7 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
         time: start == null
             ? ''
             : '${DateFormat('h:mm a').format(toIndiaTime(start))} - '
-                '${end == null ? '' : DateFormat('h:mm a').format(toIndiaTime(end))}',
+                  '${end == null ? '' : DateFormat('h:mm a').format(toIndiaTime(end))}',
       );
       Navigator.push(
         context,
@@ -171,6 +182,8 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
       final result = await ActivApiClient.instance.cancelBooking(
         bookingId,
         reason: _selectedReason,
+        previewRefundEligible: _cancellationPreview?['refundEligible'] == true,
+        acceptChangedOutcome: _acceptChangedOutcome,
       );
       if (!mounted) return;
       Navigator.pushNamed(
@@ -185,9 +198,39 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
       );
     } on ActivApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
+        if (error.message.toLowerCase().contains('outcome changed')) {
+          final accepted = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Refund outcome changed'),
+              content: const Text(
+                'The booking is now within 30 minutes of its start. You can still cancel, but no refund will be issued.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Keep booking'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Cancel without refund'),
+                ),
+              ],
+            ),
+          );
+          if (accepted == true && mounted) {
+            setState(() {
+              _acceptChangedOutcome = true;
+              _isSubmitting = false;
+            });
+            await _submitCancellation();
+            return;
+          }
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -197,13 +240,17 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return AppBackground(child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppHeader(
-          title: widget.isCancelMode ? 'Cancel My Booking' : 'Reschedule Booking',
+      return AppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppHeader(
+            title: widget.isCancelMode
+                ? 'Cancel My Booking'
+                : 'Reschedule Booking',
+          ),
+          body: const Center(child: CircularProgressIndicator()),
         ),
-        body: const Center(child: CircularProgressIndicator()),
-      ));
+      );
     }
 
     final booking = _booking;
@@ -213,65 +260,136 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     final slotTime =
         '${_formatTime(booking?['startsAt']?.toString())} - ${_formatTime(_slot['endsAt']?.toString())}';
 
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppHeader(
-        title: widget.isCancelMode ? 'Cancel My Booking' : 'Reschedule Booking',
-      ),
-      body: SafeArea(
-        child: booking == null
-            ? Padding(
-                padding: const EdgeInsets.all(24),
-                child: Center(
-                  child: AppText.small(
-                    _error ?? 'Booking details are unavailable.',
-                    color: AppColors.grey99,
-                    fontSize: 16,
-                    textAlign: TextAlign.center,
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppHeader(
+          title: widget.isCancelMode
+              ? 'Cancel My Booking'
+              : 'Reschedule Booking',
+        ),
+        body: SafeArea(
+          child: booking == null
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: AppText.small(
+                      _error ?? 'Booking details are unavailable.',
+                      color: AppColors.grey99,
+                      fontSize: 16,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      VenueSummaryCard(
+                        name: venueName,
+                        sport: facilityName,
+                        location: cityCode,
+                      ),
+                      const SizedBox(height: 32),
+                      _buildBookingSummaryCard(
+                        venueName,
+                        facilityName,
+                        slotTime,
+                      ),
+                      const SizedBox(height: 40),
+                      _buildReschedulingPolicy(),
+                      if (widget.isCancelMode &&
+                          _cancellationPreview != null) ...[
+                        const SizedBox(height: 24),
+                        _buildCancellationPreview(_cancellationPreview!),
+                      ],
+                      const SizedBox(height: 40),
+                      SubSectionHeader(
+                        title: widget.isCancelMode
+                            ? 'Reason of Cancellation'
+                            : 'Reason of Rescheduling',
+                      ),
+                      const SizedBox(height: 16),
+                      _buildReasonDropdown(),
+                      const SizedBox(height: 40),
+                      _buildConfirmationCheckbox(),
+                      const SizedBox(height: 40),
+                      AppButton(
+                        title: widget.isCancelMode
+                            ? 'Continue'
+                            : 'Select New Slot',
+                        onTap: (_isConfirmed && !_isSubmitting)
+                            ? _handleContinue
+                            : null,
+                        backgroundColor: AppColors.blackColor2,
+                        textColor: AppColors.primary,
+                        showArrow: true,
+                        isDisabled: !_isConfirmed || _isSubmitting,
+                      ),
+                      const SizedBox(height: 24),
+                    ],
                   ),
                 ),
-              )
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    VenueSummaryCard(
-                      name: venueName,
-                      sport: facilityName,
-                      location: cityCode,
-                    ),
-                    const SizedBox(height: 32),
-                    _buildBookingSummaryCard(venueName, facilityName, slotTime),
-                    const SizedBox(height: 40),
-                    _buildReschedulingPolicy(),
-                    const SizedBox(height: 40),
-                    SubSectionHeader(
-                      title: widget.isCancelMode
-                          ? 'Reason of Cancellation'
-                          : 'Reason of Rescheduling',
-                    ),
-                    const SizedBox(height: 16),
-                    _buildReasonDropdown(),
-                    const SizedBox(height: 40),
-                    _buildConfirmationCheckbox(),
-                    const SizedBox(height: 40),
-                    AppButton(
-                      title: widget.isCancelMode ? 'Continue' : 'Select New Slot',
-                      onTap: (_isConfirmed && !_isSubmitting)
-                          ? _handleContinue
-                          : null,
-                      backgroundColor: AppColors.blackColor2,
-                      textColor: AppColors.primary,
-                      showArrow: true,
-                      isDisabled: !_isConfirmed || _isSubmitting,
-                    ),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              ),
+        ),
       ),
-    ));
+    );
+  }
+
+  Widget _buildCancellationPreview(Map<String, dynamic> preview) {
+    final refund = _inr(preview['refundableAmountPaise']);
+    final fee = _inr(preview['platformFeePaise']);
+    final feeGst = _inr(preview['platformFeeGstPaise']);
+    final eligible = preview['refundEligible'] == true;
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      borderRadius: 12,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppText.bold(
+            'Cancellation outcome',
+            color: AppColors.textPrimary,
+            fontSize: 18,
+          ),
+          const SizedBox(height: 12),
+          AppText(
+            eligible
+                ? 'Refund to your original payment source: $refund'
+                : 'This booking starts within 30 minutes. You may cancel, but no refund will be issued.',
+            color: eligible ? AppColors.textPrimary : AppColors.errorRed2,
+            fontSize: 15,
+          ),
+          if (eligible) ...[
+            const SizedBox(height: 12),
+            _previewRow('Platform fee (non-refundable)', fee),
+            _previewRow('GST on platform fee (non-refundable)', feeGst),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _previewRow(String label, String value) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: AppText.small(label, color: AppColors.grey99, fontSize: 13),
+        ),
+        AppText.small(value, color: AppColors.grey99, fontSize: 13),
+      ],
+    ),
+  );
+
+  String _inr(dynamic paise) {
+    final value = num.tryParse('$paise') ?? 0;
+    return NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: 2,
+    ).format(value / 100);
   }
 
   Widget _buildBookingSummaryCard(
@@ -359,7 +477,8 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   Widget _buildReschedulingPolicy() {
     final rules = _policyLoading
         ? const <String>['Loading policy...']
-        : (_policyRules ?? const <String>['Policy is not available right now.']);
+        : (_policyRules ??
+              const <String>['Policy is not available right now.']);
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: VenueExpandableSection(

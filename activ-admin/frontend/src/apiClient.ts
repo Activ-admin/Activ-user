@@ -295,7 +295,8 @@ export const AdminApi = {
   // Bookings
   getBookings: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/bookings', { params })),
   getBookingDetails: (id: string) => dataRequest<any>(apiClient.get(`/admin/bookings/${id}`)),
-  cancelBooking: (id: string, reason: string) => dataRequest<any>(apiClient.post(`/admin/bookings/${id}/cancel`, { reason })),
+  getBookingCancellationPreview: (id: string) => dataRequest<any>(apiClient.get(`/admin/bookings/${id}/cancellation-preview`)),
+  cancelBooking: (id: string, reason: string, acceptChangedOutcome = false) => dataRequest<any>(apiClient.post(`/admin/bookings/${id}/cancel`, { reason, acceptChangedOutcome })),
   initiateBookingRefund: (id: string, payload: { amountPaise: number; paymentId?: string; reason?: string; status?: string; providerRef?: string }) => dataRequest<any>(apiClient.post(`/admin/bookings/${id}/refunds`, payload)),
   updateBookingRefund: (bookingId: string, refundId: string, payload: { amountPaise?: number; reason?: string; status?: string; providerRef?: string }) => dataRequest<any>(apiClient.patch(`/admin/bookings/${bookingId}/refunds/${refundId}`, payload)),
 

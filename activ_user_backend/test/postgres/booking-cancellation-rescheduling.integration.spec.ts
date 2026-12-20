@@ -6,8 +6,12 @@ import {
 import { randomUUID } from "node:crypto";
 import { BookingService } from "../../src/booking/booking.service";
 import { PrismaService } from "../../src/database/prisma.service";
+import { PaymentsService } from "../../src/payments/payments.service";
+import { AdminBookingsService } from "../../src/admin/admin-bookings.service";
 
-const describePostgres = process.env.ACTIV_PG_TEST_MARKER ? describe : describe.skip;
+const describePostgres = process.env.ACTIV_PG_TEST_MARKER
+  ? describe
+  : describe.skip;
 
 describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
   let prisma: PrismaService;
@@ -22,7 +26,9 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
     ) {
       throw new Error("Isolated test database required");
     }
-    prisma = new PrismaService({ datasources: { db: { url: url.toString() } } });
+    prisma = new PrismaService({
+      datasources: { db: { url: url.toString() } },
+    });
     await prisma.$connect();
     const policy = (policyType: FinancialPolicyType) => ({
       id: randomUUID(),
@@ -59,13 +65,22 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
       },
     });
     const activity = await prisma.activity.create({
-      data: { sportCode: suffix, name: `Activity ${suffix}`, status: "PUBLISHED" },
+      data: {
+        sportCode: suffix,
+        name: `Activity ${suffix}`,
+        status: "PUBLISHED",
+      },
     });
     await prisma.venueActivity.create({
       data: { venueId: venue.id, activityId: activity.id, status: "APPROVED" },
     });
     const facility = await prisma.facility.create({
-      data: { venueId: venue.id, activityId: activity.id, name: "Court 1", capacity: 1 },
+      data: {
+        venueId: venue.id,
+        activityId: activity.id,
+        name: "Court 1",
+        capacity: 1,
+      },
     });
     const category = await prisma.partnerServiceCategory.create({
       data: { slug: suffix, name: `Category ${suffix}`, status: "APPROVED" },
@@ -117,7 +132,9 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
       ),
     );
     const user = await prisma.user.create({
-      data: { phoneE164: `+919${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 10)}` },
+      data: {
+        phoneE164: `+919${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 10)}`,
+      },
     });
     const booking = await prisma.booking.create({
       data: {
@@ -139,16 +156,48 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
         discountPaise: BigInt(0),
         totalPaise: BigInt(105_000),
         financialSnapshot: {
+          schemaVersion: 2,
+          subtotal: 100_000,
+          discount: 0,
+          fees: 5_000,
+          tax: 0,
+          total: 105_000,
           platformFeePaise: 5000,
           commissionPaise: 5000,
           partnerNetPaise: 95000,
+          financial: {
+            netSlotAmountPaise: 100_000,
+            discountFunding: "NONE",
+            customerPlatformFee: { amountPaise: 5_000 },
+          },
         },
         allocations: {
           create: [
-            { slotId: slots[0].id, inventoryQuantity: 1, unitPricePaise: BigInt(50_000), sortOrder: 0 },
-            { slotId: slots[1].id, inventoryQuantity: 1, unitPricePaise: BigInt(50_000), sortOrder: 1 },
+            {
+              slotId: slots[0].id,
+              inventoryQuantity: 1,
+              unitPricePaise: BigInt(50_000),
+              sortOrder: 0,
+            },
+            {
+              slotId: slots[1].id,
+              inventoryQuantity: 1,
+              unitPricePaise: BigInt(50_000),
+              sortOrder: 1,
+            },
           ],
         },
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        bookingId: booking.id,
+        provider: "demo",
+        providerOrderId: `order-${suffix}`,
+        providerPaymentId: `payment-${suffix}`,
+        status: "CAPTURED",
+        amountPaise: BigInt(105_000),
+        capturedAt: new Date(),
       },
     });
     return { user, venue, facility, service, slots, booking, suffix };
@@ -156,7 +205,14 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
 
   it("releases every multi-slot allocation on full cancellation and is idempotent on duplicate cancel", async () => {
     const { user, slots, booking } = await setupFixture();
-    const first = await bookingService.cancel(user.id, booking.id, `cancel-1-${randomUUID()}`, "Plans changed");
+    const cancellationStartedAt = performance.now();
+    const first = await bookingService.cancel(
+      user.id,
+      booking.id,
+      `cancel-1-${randomUUID()}`,
+      "Plans changed",
+    );
+    const cancellationCommittedMs = performance.now() - cancellationStartedAt;
     expect(first.booking?.status).toBe(BookingStatus.CANCELLED);
 
     const afterFirst = await prisma.slot.findMany({
@@ -164,8 +220,36 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
       orderBy: { startsAt: "asc" },
     });
     expect(afterFirst.map((s) => s.bookedQuantity)).toEqual([0, 0]);
+    const wake = await prisma.$queryRaw<Array<{ next_run_at: Date }>>`
+      SELECT next_run_at FROM financial_worker_jobs
+      WHERE job_key = 'refund-processing'
+    `;
+    expect(wake[0]?.next_run_at.getTime()).toBeLessThanOrEqual(Date.now());
 
-    const second = await bookingService.cancel(user.id, booking.id, `cancel-2-${randomUUID()}`, "Duplicate");
+    const refundWorker = new PaymentsService(prisma, {
+      get: jest.fn((_key: string, fallback?: unknown) => fallback),
+    } as never);
+    const refundStartedAt = performance.now();
+    await refundWorker.processPendingRefunds();
+    const refundClaimToCompletionMs = performance.now() - refundStartedAt;
+    expect(
+      await prisma.refund.findFirst({ where: { bookingId: booking.id } }),
+    ).toMatchObject({ status: "PROCESSED", amountPaise: 100_000n });
+    console.log(
+      JSON.stringify({
+        isolatedCancellationCommittedMs: Number(cancellationCommittedMs.toFixed(2)),
+        isolatedDemoRefundClaimToCompletionMs: Number(
+          refundClaimToCompletionMs.toFixed(2),
+        ),
+      }),
+    );
+
+    const second = await bookingService.cancel(
+      user.id,
+      booking.id,
+      `cancel-2-${randomUUID()}`,
+      "Duplicate",
+    );
     expect(second.status).toBe(BookingStatus.CANCELLED);
 
     const afterSecond = await prisma.slot.findMany({
@@ -173,6 +257,122 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
       orderBy: { startsAt: "asc" },
     });
     expect(afterSecond.map((s) => s.bookedQuantity)).toEqual([0, 0]);
+  });
+
+  it("keeps a late cancellation cancelled with no refund and preserves the frozen financial state", async () => {
+    const { user, slots, booking } = await setupFixture();
+    const originalSnapshot = booking.financialSnapshot;
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: { startsAt: new Date(Date.now() + 10 * 60_000) },
+    });
+
+    const result = await bookingService.cancel(
+      user.id,
+      booking.id,
+      `late-${randomUUID()}`,
+      "Plans changed",
+    );
+    expect(result.booking.status).toBe(BookingStatus.CANCELLED);
+    expect(result.refund).toBeNull();
+    expect(result.cancellation.refundableAmountPaise).toBe("0");
+    expect(
+      await prisma.refund.count({ where: { bookingId: booking.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.payment.findFirst({ where: { bookingId: booking.id } }),
+    ).toMatchObject({ status: "CAPTURED", amountPaise: BigInt(105_000) });
+    expect(
+      await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+    ).toMatchObject({
+      status: BookingStatus.CANCELLED,
+      financialSnapshot: originalSnapshot,
+    });
+    expect(
+      await prisma.slot.findMany({
+        where: { id: { in: [slots[0].id, slots[1].id] } },
+        orderBy: { startsAt: "asc" },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ bookedQuantity: 0 }),
+        expect.objectContaining({ bookedQuantity: 0 }),
+      ]),
+    );
+  });
+
+  it("routes an early fully discounted cancellation to a durable financial exception", async () => {
+    const { user, booking } = await setupFixture();
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: {
+        subtotalPaise: 100_000n,
+        discountPaise: 100_000n,
+        totalPaise: 5_000n,
+        financialSnapshot: {
+          schemaVersion: 2,
+          subtotal: 100_000,
+          discount: 100_000,
+          fees: 5_000,
+          tax: 0,
+          total: 5_000,
+          financial: {
+            netSlotAmountPaise: 0,
+            discountFunding: "PLATFORM",
+            customerPlatformFee: { amountPaise: 5_000 },
+          },
+        },
+      },
+    });
+    await prisma.payment.updateMany({
+      where: { bookingId: booking.id },
+      data: { amountPaise: 5_000n },
+    });
+
+    const result = await bookingService.cancel(
+      user.id,
+      booking.id,
+      `full-discount-${randomUUID()}`,
+      "Plans changed",
+    );
+    expect(result.booking.status).toBe(BookingStatus.CANCELLED);
+    expect(result.refund).toBeNull();
+    expect(
+      await prisma.financialException.findUnique({
+        where: {
+          exceptionKey: `early-full-discount-cancellation:${booking.id}`,
+        },
+      }),
+    ).toMatchObject({ category: "FULL_DISCOUNT_CANCELLATION", status: "OPEN" });
+  });
+
+  it("gives customer and admin cancellation the same frozen refund result", async () => {
+    const customerFixture = await setupFixture();
+    const adminFixture = await setupFixture();
+    const admin = new AdminBookingsService(prisma, bookingService);
+    const customerResult = await bookingService.cancel(
+      customerFixture.user.id,
+      customerFixture.booking.id,
+      `customer-${randomUUID()}`,
+      "Customer cancellation",
+    );
+    const adminResult = await admin.cancel(
+      adminFixture.booking.id,
+      randomUUID(),
+      "Admin cancellation",
+    );
+    expect(adminResult.refund.amountPaise).toBe(
+      customerResult.refund.amountPaise,
+    );
+    expect(adminResult.cancellation).toEqual(customerResult.cancellation);
+    const adminEvent = await prisma.bookingEvent.findFirst({
+      where: { bookingId: adminFixture.booking.id, toStatus: "CANCELLED" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(adminEvent).toMatchObject({
+      actorId: expect.any(String),
+      metadata: expect.objectContaining({ adminCancel: true }),
+    });
   });
 
   it("atomically reschedules dynamic booking and preserves frozen financial snapshot", async () => {
@@ -197,20 +397,30 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
       include: { allocations: { orderBy: { sortOrder: "asc" } } },
     });
     expect(persisted.slotId).toBe(slots[2].id);
-    expect(persisted.allocations.map((a) => a.slotId)).toEqual([slots[2].id, slots[3].id]);
+    expect(persisted.allocations.map((a) => a.slotId)).toEqual([
+      slots[2].id,
+      slots[3].id,
+    ]);
     expect(persisted.subtotalPaise).toBe(BigInt(100_000));
     expect(persisted.totalPaise).toBe(BigInt(105_000));
     expect(persisted.policyVersion).toBe("test-v1");
-    expect(persisted.financialSnapshot).toEqual({
-      platformFeePaise: 5000,
-      commissionPaise: 5000,
-      partnerNetPaise: 95000,
-    });
+    expect(persisted.financialSnapshot).toEqual(
+      expect.objectContaining({
+        schemaVersion: 2,
+        subtotal: 100_000,
+        discount: 0,
+        total: 105_000,
+        platformFeePaise: 5000,
+      }),
+    );
   });
 
   it("preserves existing booking and inventory when dynamic rescheduling fails", async () => {
     const { user, service, slots, booking } = await setupFixture();
-    await prisma.slot.update({ where: { id: slots[3].id }, data: { status: "BLOCKED" } });
+    await prisma.slot.update({
+      where: { id: slots[3].id },
+      data: { status: "BLOCKED" },
+    });
 
     await expect(
       bookingService.rescheduleDynamic(
@@ -227,7 +437,10 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
     });
     expect(persisted.slotId).toBe(slots[0].id);
     expect(persisted.rescheduleCount).toBe(0);
-    expect(persisted.allocations.map((a) => a.slotId)).toEqual([slots[0].id, slots[1].id]);
+    expect(persisted.allocations.map((a) => a.slotId)).toEqual([
+      slots[0].id,
+      slots[1].id,
+    ]);
     const slotCounts = await prisma.slot.findMany({
       where: { id: { in: slots.map((s) => s.id) } },
       orderBy: { startsAt: "asc" },
@@ -252,8 +465,14 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
         financialSnapshot: { platformFeePaise: 2500 },
       },
     });
-    await prisma.slot.update({ where: { id: slots[0].id }, data: { bookedQuantity: 1 } });
-    await prisma.slot.update({ where: { id: slots[2].id }, data: { bookedQuantity: 0 } });
+    await prisma.slot.update({
+      where: { id: slots[0].id },
+      data: { bookedQuantity: 1 },
+    });
+    await prisma.slot.update({
+      where: { id: slots[2].id },
+      data: { bookedQuantity: 0 },
+    });
 
     const res = await bookingService.reschedule(
       user.id,
@@ -263,8 +482,12 @@ describePostgres("booking cancellation and rescheduling on PostgreSQL", () => {
     );
     expect(res.rescheduleCount).toBe(1);
 
-    const oldSlot = await prisma.slot.findUniqueOrThrow({ where: { id: slots[0].id } });
-    const newSlot = await prisma.slot.findUniqueOrThrow({ where: { id: slots[2].id } });
+    const oldSlot = await prisma.slot.findUniqueOrThrow({
+      where: { id: slots[0].id },
+    });
+    const newSlot = await prisma.slot.findUniqueOrThrow({
+      where: { id: slots[2].id },
+    });
     expect(oldSlot.bookedQuantity).toBe(0);
     expect(newSlot.bookedQuantity).toBe(1);
   });

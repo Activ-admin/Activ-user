@@ -15,6 +15,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  IsBoolean,
   MaxLength,
   Min,
   Max,
@@ -39,19 +40,26 @@ class CreateDynamicAttemptDto {
   @IsUUID()
   startSlotId!: string;
 
-  @IsInt() @Min(1) @Max(1440)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
   durationMinutes!: number;
 
-  @IsInt() @Min(1)
+  @IsInt()
+  @Min(1)
   participantCount!: number;
 
-  @IsInt() @Min(1)
+  @IsInt()
+  @Min(1)
   resourceQuantity!: number;
 
-  @IsOptional() @IsInt() @Min(1)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
   occurrenceQuantity?: number;
 
-  @IsInt() @Min(1)
+  @IsInt()
+  @Min(1)
   configVersion!: number;
 }
 
@@ -71,6 +79,14 @@ class CancelBookingDto {
   @IsString()
   @MaxLength(200)
   reason?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  previewRefundEligible?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  acceptChangedOutcome?: boolean;
 }
 
 @Controller()
@@ -209,6 +225,18 @@ export class BookingController {
     @Headers("idempotency-key") key: string,
     @Body() dto: CancelBookingDto,
   ) {
-    return this.booking.cancel(user.id, bookingId, key, dto.reason);
+    return this.booking.cancel(user.id, bookingId, key, dto.reason, {
+      previewRefundEligible: dto.previewRefundEligible,
+      acceptChangedOutcome: dto.acceptChangedOutcome,
+    });
+  }
+
+  @Get("bookings/:bookingId/cancellation-preview")
+  @UseGuards(JwtAuthGuard)
+  cancellationPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("bookingId") bookingId: string,
+  ) {
+    return this.booking.getCancellationPreview(user.id, bookingId);
   }
 }

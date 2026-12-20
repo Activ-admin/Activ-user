@@ -307,6 +307,8 @@ describe("payout race and restart safeguards", () => {
     const { service, tx } = payoutTransaction([
       [batch],
       [],
+      [batch],
+      [],
       [{ exists: true }],
       [],
     ]);
@@ -321,7 +323,16 @@ describe("payout race and restart safeguards", () => {
 
   it("holds a payout when the transactionally locked daily limit is exhausted", async () => {
     const { service, tx } = payoutTransaction(
-      [[batch], [], [{ exists: false }], [{ total: 950n }], []],
+      [
+        [batch],
+        [],
+        [batch],
+        [],
+        [{ exists: false }],
+        [{ total: 950n }],
+        [],
+        [],
+      ],
       { DAILY_PAYOUT_LIMIT_PAISE: "1000" },
     );
 
@@ -359,7 +370,9 @@ describe("payout race and restart safeguards", () => {
 
 describe("refund settlement safety", () => {
   it("holds ready batches and records phase-specific exceptions", async () => {
-    const { service, prisma } = serviceWith({ REFUND_ENTITLEMENT_POLICY: "MANUAL_REVIEW" });
+    const { service, prisma } = serviceWith({
+      REFUND_ENTITLEMENT_POLICY: "MANUAL_REVIEW",
+    });
     prisma.$executeRaw.mockResolvedValue(1);
     await service.monitorRefunds();
     expect(sqlText(prisma.$executeRaw)).toContain(

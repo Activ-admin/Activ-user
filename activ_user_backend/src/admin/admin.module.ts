@@ -22,9 +22,10 @@ import { AdminFinanceController } from "./admin-finance.controller";
 import { AdminFinanceService } from "./admin-finance.service";
 import { PlatformFeesController } from "./platform-fees.controller";
 import { PlatformFeesService } from "./platform-fees.service";
+import { BookingModule } from "../booking/booking.module";
 
 @Module({
-  imports: [AuthModule, NotificationsModule, PaymentsModule],
+  imports: [AuthModule, NotificationsModule, PaymentsModule, BookingModule],
   controllers: [AdminController, AdminAuthController, AdminApiController, AdminFinanceController, PlatformFeesController],
   providers: [
     AdminService,

@@ -76,13 +76,19 @@ class AppButton extends StatelessWidget {
                     prefixIcon!,
                     const SizedBox(width: 8),
                   ],
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: fontSize ?? 18,
-                      color: disabled
-                          ? AppColors.grey99
-                          : (textColor ?? Colors.black),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: fontSize ?? 18,
+                        color: disabled
+                            ? AppColors.grey99
+                            : (textColor ?? Colors.black),
+                      ),
                     ),
                   ),
                   if (suffixIcon != null || showArrow) ...[

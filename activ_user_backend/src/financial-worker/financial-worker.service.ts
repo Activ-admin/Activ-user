@@ -26,7 +26,7 @@ type Job = {
 type Event = {
   id: string;
   source_event_key: string;
-  event_type: "PAYMENT_CAPTURED" | "REFUND_PROCESSED";
+  event_type: "PAYMENT_CAPTURED" | "REFUND_PROCESSED" | "CANCELLATION_ADJUSTMENT";
   payment_id: string | null;
   refund_id: string | null;
   booking_id: string | null;
@@ -304,7 +304,183 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       return this.writeCaptureJournal(tx, event);
     if (event.event_type === "REFUND_PROCESSED")
       return this.writeRefundJournal(tx, event);
+    if (event.event_type === "CANCELLATION_ADJUSTMENT")
+      return this.writeCancellationAdjustmentJournal(tx, event);
     throw new Error(`Unsupported financial event ${event.event_type}`);
+  }
+
+  private async writeCancellationAdjustmentJournal(
+    tx: Prisma.TransactionClient,
+    event: Event,
+  ): Promise<void> {
+    const bookingId = event.booking_id;
+    const paymentId = event.payment_id;
+    if (!bookingId || !paymentId)
+      throw new Error("Cancellation adjustment evidence is incomplete");
+
+    const accountingEnabled = this.booleanConfig(
+      "CANCELLATION_ACCOUNTING_ENABLED",
+      false,
+    );
+    if (!accountingEnabled) {
+      await this.recordCancellationAccountingException(
+        tx,
+        bookingId,
+        "CANCELLATION_ACCOUNTING_PENDING_APPROVAL",
+        "Cancellation accounting is disabled until statutory approval",
+      );
+      return;
+    }
+
+    const rows = await tx.$queryRaw<
+      Array<{
+        venue_id: string;
+        partner_id: string;
+        currency: string;
+        capture_entry_id: string;
+        financial_snapshot: unknown;
+      }>
+    >`
+      SELECT v.id venue_id, v.partner_id, p.currency,
+        capture.id capture_entry_id, b.financial_snapshot
+      FROM bookings b
+      JOIN payments p ON p.id = ${paymentId}::uuid AND p.booking_id = b.id
+      JOIN slots s ON s.id = b.slot_id
+      JOIN facilities f ON f.id = s.facility_id
+      JOIN venues v ON v.id = f.venue_id
+      JOIN financial_journal_entries capture
+        ON capture.payment_id = p.id AND capture.event_type = 'PAYMENT_CAPTURED'
+      WHERE b.id = ${bookingId}::uuid
+      ORDER BY capture.created_at, capture.id
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) throw new Error("Original capture journal is missing");
+    const snapshot = this.readSnapshot(row.financial_snapshot);
+    const commission = BigInt(snapshot.financial.partnerCommission.amountPaise);
+    const entitlement = BigInt(
+      snapshot.financial.partnerEntitlementPaise ??
+        snapshot.financial.partnerNetBasePaise ??
+        snapshot.financial.netSlotAmountPaise,
+    );
+    const commissionGst = BigInt(
+      snapshot.gst?.partnerCommission?.totalPaise ?? 0,
+    );
+    const platformFunding = BigInt(
+      snapshot.financial.platformFundedDiscountPaise ?? 0,
+    );
+
+    if (
+      commissionGst > 0n &&
+      !this.booleanConfig("CANCELLATION_GST_REVERSAL_ENABLED", false)
+    ) {
+      await this.recordCancellationAccountingException(
+        tx,
+        bookingId,
+        "CANCELLATION_GST_PENDING_APPROVAL",
+        "Commission GST reversal requires statutory approval",
+      );
+      return;
+    }
+    if (
+      platformFunding > 0n &&
+      !this.booleanConfig(
+        "CANCELLATION_PLATFORM_SUBSIDY_REVERSAL_ENABLED",
+        false,
+      )
+    ) {
+      await this.recordCancellationAccountingException(
+        tx,
+        bookingId,
+        "CANCELLATION_PLATFORM_SUBSIDY_PENDING_APPROVAL",
+        "Platform subsidy reversal mapping requires finance approval",
+      );
+      return;
+    }
+
+    const capturePostings = await tx.$queryRaw<
+      Array<{ account: string; amount_paise: bigint }>
+    >`
+      SELECT account, COALESCE(sum(amount_paise), 0)::bigint amount_paise
+      FROM financial_postings
+      WHERE journal_entry_id = ${row.capture_entry_id}::uuid
+      GROUP BY account
+    `;
+    const captured = new Map(
+      capturePostings.map((posting) => [posting.account, posting.amount_paise]),
+    );
+    const expected = new Map<string, bigint>([
+      ["PARTNER_ENTITLEMENT", -entitlement],
+      ["PARTNER_COMMISSION", -commission],
+      ["GST_ON_PARTNER_COMMISSION", commissionGst],
+    ]);
+    if (platformFunding > 0n)
+      expected.set("PLATFORM_DISCOUNT_FUNDING", platformFunding);
+    for (const [account, amount] of expected) {
+      if ((captured.get(account) ?? 0n) !== amount)
+        throw new Error(`Original capture posting mismatch for ${account}`);
+    }
+
+    const postings: Posting[] = [];
+    if (entitlement > 0n)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: -entitlement },
+        { account: "PARTNER_ENTITLEMENT", amount: entitlement },
+      );
+    if (commission > 0n)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: -commission },
+        { account: "PARTNER_COMMISSION", amount: commission },
+      );
+    if (commissionGst > 0n)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: commissionGst },
+        { account: "GST_ON_PARTNER_COMMISSION", amount: -commissionGst },
+      );
+    if (platformFunding > 0n)
+      postings.push(
+        { account: "PLATFORM_DISCOUNT_FUNDING", amount: -platformFunding },
+        { account: "RECOVERY_ADJUSTMENT", amount: platformFunding },
+      );
+
+    const entryId = randomUUID();
+    await tx.$executeRaw`
+      INSERT INTO financial_journal_entries
+        (id, source_event_key, event_type, booking_id, payment_id, venue_id,
+         partner_id, currency, occurred_at, capture_at, discount_funding,
+         tax_treatment, payout_eligible, exception_reason, policy_snapshot)
+      VALUES (${entryId}::uuid, ${event.source_event_key}, 'CANCELLATION_ADJUSTMENT',
+        ${bookingId}::uuid, ${paymentId}::uuid, ${row.venue_id}::uuid,
+        ${row.partner_id}::uuid, ${row.currency}, ${event.occurred_at}, NULL,
+        ${snapshot.financial.discountFunding},
+        ${commissionGst > 0n ? "GST_REVERSAL_APPROVED" : "NOT_APPLICABLE"},
+        false, NULL, ${JSON.stringify({
+          sourceCaptureJournalId: row.capture_entry_id,
+          cancellationAccountingVersion: "v1",
+          frozen: true,
+        })}::jsonb)
+    `;
+    await this.insertPostings(tx, entryId, row.currency, postings);
+  }
+
+  private async recordCancellationAccountingException(
+    tx: Prisma.TransactionClient,
+    bookingId: string,
+    category: string,
+    reason: string,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      VALUES (
+        ${randomUUID()}::uuid,
+        ${`${category.toLowerCase()}:${bookingId}`},
+        ${category}, 'WARNING', 'booking', ${bookingId},
+        ${JSON.stringify({ bookingId, reason })}::jsonb
+      )
+      ON CONFLICT (exception_key) DO UPDATE SET
+        details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL
+    `;
   }
 
   private async writeCaptureJournal(
@@ -325,19 +501,37 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const snapshot = this.readSnapshot(row.financial_snapshot);
     if (BigInt(snapshot.total) !== row.amount_paise)
       throw new Error("Booking snapshot and captured payment amount differ");
-    const partnerBase = BigInt(snapshot.financial.partnerNetBasePaise ?? snapshot.financial.netSlotAmountPaise);
-    const platformFunding = BigInt(snapshot.financial.platformFundedDiscountPaise ?? 0);
+    const partnerBase = BigInt(
+      snapshot.financial.partnerNetBasePaise ??
+        snapshot.financial.netSlotAmountPaise,
+    );
+    const platformFunding = BigInt(
+      snapshot.financial.platformFundedDiscountPaise ?? 0,
+    );
     const fee = BigInt(snapshot.financial.customerPlatformFee.amountPaise);
     const commission = BigInt(snapshot.financial.partnerCommission.amountPaise);
-    const commissionGst = BigInt(snapshot.gst?.partnerCommission?.totalPaise ?? 0);
-    const platformFeeGst = BigInt(snapshot.gst?.customerPlatformFee?.totalPaise ?? 0);
+    const commissionGst = BigInt(
+      snapshot.gst?.partnerCommission?.totalPaise ?? 0,
+    );
+    const platformFeeGst = BigInt(
+      snapshot.gst?.customerPlatformFee?.totalPaise ?? 0,
+    );
     const classificationResolved =
-      ["NONE", "PLATFORM", "PARTNER", "SHARED"].includes(snapshot.financial.discountFunding) &&
-      (snapshot.schemaVersion === 2 ? snapshot.tax === 0 :
-        snapshot.schemaVersion === 3 && snapshot.gst?.enabled === true &&
-        snapshot.gst.rateBps === 1_800 && snapshot.tax === Number(commissionGst + platformFeeGst));
-    const entitlement = BigInt(snapshot.financial.partnerEntitlementPaise ??
-      (partnerBase >= commission + commissionGst ? partnerBase - commission - commissionGst : 0n));
+      ["NONE", "PLATFORM", "PARTNER", "SHARED"].includes(
+        snapshot.financial.discountFunding,
+      ) &&
+      (snapshot.schemaVersion === 2
+        ? snapshot.tax === 0
+        : snapshot.schemaVersion === 3 &&
+          snapshot.gst?.enabled === true &&
+          snapshot.gst.rateBps === 1_800 &&
+          snapshot.tax === Number(commissionGst + platformFeeGst));
+    const entitlement = BigInt(
+      snapshot.financial.partnerEntitlementPaise ??
+        (partnerBase >= commission + commissionGst
+          ? partnerBase - commission - commissionGst
+          : 0n),
+    );
     const eligible = classificationResolved && partnerBase >= commission;
     const entryId = randomUUID();
     await tx.$executeRaw`
@@ -355,11 +549,16 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const postings: Posting[] = [
       { account: "CUSTOMER_COLLECTION", amount: row.amount_paise },
       { account: "CUSTOMER_PLATFORM_FEE", amount: -fee },
-      ...(platformFeeGst > 0n ? [{ account: "GST_ON_PLATFORM_FEE", amount: -platformFeeGst }] : []),
+      ...(platformFeeGst > 0n
+        ? [{ account: "GST_ON_PLATFORM_FEE", amount: -platformFeeGst }]
+        : []),
       { account: "PARTNER_GROSS", amount: -partnerBase },
     ];
     if (platformFunding > 0n)
-      postings.push({ account: "PLATFORM_DISCOUNT_FUNDING", amount: platformFunding });
+      postings.push({
+        account: "PLATFORM_DISCOUNT_FUNDING",
+        amount: platformFunding,
+      });
     if (commission > 0n && commission <= partnerBase)
       postings.push(
         { account: "PARTNER_GROSS", amount: commission },
@@ -574,6 +773,10 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         AND partner_bank_payout_eligible(j.partner_id, bank.id, bank.version)
         AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.booking_id = j.booking_id
           AND r.status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'EXCEPTION_REVIEW'))
+        AND NOT EXISTS (SELECT 1 FROM financial_exceptions exception
+          WHERE exception.entity_type = 'booking' AND exception.entity_id = j.booking_id::text
+            AND exception.category = 'FULL_DISCOUNT_CANCELLATION'
+            AND exception.status = 'OPEN')
       ORDER BY j.capture_at LIMIT 500
     `;
     const now = new Date();
@@ -731,6 +934,27 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     for (let count = 0; count < 20; count += 1) {
       const prepared = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('activ:daily-payout-limit'))`;
+        const candidates = await tx.$queryRaw<
+          Array<{
+            id: string;
+          }>
+        >`
+            SELECT b.id
+            FROM settlement_batches b
+            WHERE b.status = 'READY' AND b.provider = 'FAKE' AND b.eligibility_at <= now()
+            ORDER BY b.eligibility_at LIMIT 1`;
+        const candidate = candidates[0];
+        if (!candidate) return null;
+
+        const candidateBookings = await tx.$queryRaw<
+          Array<{ booking_id: string }>
+        >`
+          SELECT booking_id FROM settlement_allocations
+          WHERE batch_id = ${candidate.id}::uuid ORDER BY booking_id
+        `;
+        for (const row of candidateBookings)
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking-finance:${row.booking_id}`}))`;
+
         const rows = await tx.$queryRaw<
           Array<{
             id: string;
@@ -738,14 +962,14 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             payout_limit_paise: bigint | null;
           }>
         >`
-            SELECT b.id, b.amount_paise, partner.payout_limit_paise
-            FROM settlement_batches b
-            JOIN partner_bank_accounts bank ON bank.id = b.bank_account_id
-              AND bank.version = b.bank_account_version AND bank.status = 'APPROVED'
-              AND bank.beneficiary_approved_at IS NOT NULL
-            JOIN partners partner ON partner.id = b.partner_id AND partner.status = 'ACTIVE'
-            WHERE b.status = 'READY' AND b.provider = 'FAKE' AND b.eligibility_at <= now()
-            ORDER BY b.eligibility_at FOR UPDATE OF b SKIP LOCKED LIMIT 1`;
+          SELECT b.id, b.amount_paise, partner.payout_limit_paise
+          FROM settlement_batches b
+          JOIN partner_bank_accounts bank ON bank.id = b.bank_account_id
+            AND bank.version = b.bank_account_version AND bank.status = 'APPROVED'
+            AND bank.beneficiary_approved_at IS NOT NULL
+          JOIN partners partner ON partner.id = b.partner_id AND partner.status = 'ACTIVE'
+          WHERE b.id = ${candidate.id}::uuid AND b.status = 'READY'
+          FOR UPDATE SKIP LOCKED`;
         const batch = rows[0];
         if (!batch) return null;
 
@@ -1116,9 +1340,12 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private refundPolicy(): "MANUAL_REVIEW" {
-    const value = this.config.get<string>("REFUND_ENTITLEMENT_POLICY") ?? "MANUAL_REVIEW";
+    const value =
+      this.config.get<string>("REFUND_ENTITLEMENT_POLICY") ?? "MANUAL_REVIEW";
     if (value !== "MANUAL_REVIEW")
-      throw new Error("Only the fail-closed MANUAL_REVIEW refund entitlement policy is approved");
+      throw new Error(
+        "Only the fail-closed MANUAL_REVIEW refund entitlement policy is approved",
+      );
     return value;
   }
 }

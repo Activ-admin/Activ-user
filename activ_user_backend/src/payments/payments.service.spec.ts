@@ -46,6 +46,162 @@ describe("PaymentsService booking references", () => {
   });
 });
 
+describe("PaymentsService Razorpay refund reconciliation", () => {
+  const service = new PaymentsService(
+    {} as never,
+    {
+      get: jest.fn((key: string) =>
+        key === "RAZORPAY_KEY_ID"
+          ? "test-key"
+          : key === "RAZORPAY_KEY_SECRET"
+            ? "test-secret"
+            : undefined,
+      ),
+    } as any,
+  ) as any;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(["processed", "pending", "failed"])(
+    "maps a provider %s refund only when identity and amount match",
+    async (status) => {
+      jest.spyOn(global, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: `rf_${status}`,
+                payment_id: "pay_original",
+                amount: 1000,
+                status,
+                notes: { refundId: "refund-local" },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+      await expect(
+        service.reconcileRazorpayRefund("pay_original", "refund-local", 1000n),
+      ).resolves.toEqual({ id: `rf_${status}`, status });
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringContaining("/v1/payments/pay_original/refunds"),
+        expect.objectContaining({ headers: expect.any(Object) }),
+      );
+    },
+  );
+
+  it("rejects a refund with the right amount but wrong payment identity", async () => {
+    jest.spyOn(global, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "rf_wrong",
+              payment_id: "pay_other",
+              amount: 1000,
+              status: "processed",
+              notes: { refundId: "refund-local" },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(
+      service.reconcileRazorpayRefund("pay_original", "refund-local", 1000n),
+    ).rejects.toThrow("identity mismatch");
+  });
+
+  it("returns no evidence when the provider has no matching refund", async () => {
+    jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ items: [] }), { status: 200 }),
+      );
+    await expect(
+      service.reconcileRazorpayRefund("pay_original", "refund-local", 1000n),
+    ).resolves.toBeNull();
+  });
+});
+
+describe("PaymentsService Razorpay refund webhooks", () => {
+  it("accepts a matching processed refund exactly once through the durable event path", async () => {
+    const prisma: any = {
+      refund: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "local-refund",
+          paymentId: "local-payment",
+          amountPaise: 1000n,
+          status: "PROCESSING",
+          payment: {
+            provider: "razorpay",
+            providerPaymentId: "pay_original",
+          },
+        }),
+      },
+    };
+    const service = serviceWith(prisma) as any;
+    jest.spyOn(service, "markRefundProcessed").mockResolvedValue(undefined);
+    await service.processRazorpayWebhook(
+      {
+        event: "refund.processed",
+        payload: {
+          refund: {
+            entity: {
+              id: "rf_provider",
+              payment_id: "pay_original",
+              amount: 1000,
+              status: "processed",
+              notes: { refundId: "local-refund" },
+            },
+          },
+        },
+      },
+      "evt-refund-1",
+    );
+    expect(service.markRefundProcessed).toHaveBeenCalledWith(
+      "local-refund",
+      "local-payment",
+      "rf_provider",
+    );
+  });
+
+  it("rejects refund webhook evidence that does not match the original payment", async () => {
+    const prisma: any = {
+      refund: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "local-refund",
+          paymentId: "local-payment",
+          amountPaise: 1000n,
+          payment: {
+            provider: "razorpay",
+            providerPaymentId: "pay_original",
+          },
+        }),
+      },
+    };
+    await expect(
+      (serviceWith(prisma) as any).processRazorpayWebhook(
+        {
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rf_provider",
+                payment_id: "pay_other",
+                amount: 1000,
+                status: "processed",
+              },
+            },
+          },
+        },
+        "evt-refund-2",
+      ),
+    ).rejects.toThrow("evidence mismatch");
+  });
+});
+
 describe("PaymentsService evidence invariants", () => {
   const payment = {
     amountPaise: 10_000n,
@@ -188,7 +344,9 @@ describe("PaymentsService evidence invariants", () => {
             financialSnapshot: { schemaVersion: 2, total: 22_000 },
           },
         }),
-        update: jest.fn().mockResolvedValue({ id: "payment", status: PaymentStatus.CAPTURED }),
+        update: jest
+          .fn()
+          .mockResolvedValue({ id: "payment", status: PaymentStatus.CAPTURED }),
       },
       bookingAllocation: {
         findMany: jest.fn().mockResolvedValue([
@@ -197,7 +355,9 @@ describe("PaymentsService evidence invariants", () => {
         ]),
       },
       bookingAttempt: {
-        findUnique: jest.fn().mockResolvedValue({ id: "attempt", couponId: null }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: "attempt", couponId: null }),
         update: jest.fn().mockResolvedValue({}),
       },
       slot: {
@@ -212,7 +372,9 @@ describe("PaymentsService evidence invariants", () => {
       $queryRaw: jest.fn().mockResolvedValue([]),
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
-    const prisma = { $transaction: jest.fn(async (callback: any) => callback(tx)) };
+    const prisma = {
+      $transaction: jest.fn(async (callback: any) => callback(tx)),
+    };
 
     await (serviceWith(prisma) as any).settleCapturedRazorpayPayment(
       "user",
@@ -344,19 +506,33 @@ describe("PaymentsService RazorpayX webhook security", () => {
         create: jest.fn().mockResolvedValue({}),
         update: jest.fn().mockResolvedValue({}),
       },
-      $queryRaw: jest.fn().mockResolvedValue([
-        { payload: JSON.parse(raw.toString()), attempt_count: 1 },
-      ]),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([
+          { payload: JSON.parse(raw.toString()), attempt_count: 1 },
+        ]),
     };
-    const service = new PaymentsService(prisma, {
-      get: jest.fn((key: string, fallback?: unknown) =>
-        key === "RAZORPAYX_WEBHOOK_SECRET" ? "new-secret"
-          : key === "RAZORPAYX_WEBHOOK_SECRET_PREVIOUS" ? "old-secret"
-            : key === "RAZORPAYX_MODE" ? "TEST" : fallback),
-    } as any, adapter as any);
-    const signature = createHmac("sha256", "old-secret").update(raw).digest("hex");
-    await expect(service.handleRazorpayXWebhook(signature, "evt_rotation", raw))
-      .resolves.toEqual({ received: true, processing: false });
+    const service = new PaymentsService(
+      prisma,
+      {
+        get: jest.fn((key: string, fallback?: unknown) =>
+          key === "RAZORPAYX_WEBHOOK_SECRET"
+            ? "new-secret"
+            : key === "RAZORPAYX_WEBHOOK_SECRET_PREVIOUS"
+              ? "old-secret"
+              : key === "RAZORPAYX_MODE"
+                ? "TEST"
+                : fallback,
+        ),
+      } as any,
+      adapter as any,
+    );
+    const signature = createHmac("sha256", "old-secret")
+      .update(raw)
+      .digest("hex");
+    await expect(
+      service.handleRazorpayXWebhook(signature, "evt_rotation", raw),
+    ).resolves.toEqual({ received: true, processing: false });
   });
 
   it("acknowledges an identical duplicate without processing twice", async () => {
@@ -400,8 +576,12 @@ describe("PaymentsService gateway settlement evidence", () => {
     const prisma: any = {
       payment: {
         findFirst: jest.fn().mockResolvedValue({
-          id: "payment", amountPaise: 10_000n, currency: "INR",
-          gatewaySettlementId: null, gatewaySettlementUtr: null, gatewaySettledAt: null,
+          id: "payment",
+          amountPaise: 10_000n,
+          currency: "INR",
+          gatewaySettlementId: null,
+          gatewaySettlementUtr: null,
+          gatewaySettledAt: null,
         }),
         update: jest.fn().mockResolvedValue({}),
       },
@@ -423,8 +603,11 @@ describe("PaymentsService gateway settlement evidence", () => {
     const prisma: any = {
       payment: {
         findFirst: jest.fn().mockResolvedValue({
-          id: "payment", amountPaise: 10_000n, currency: "INR",
-          gatewaySettlementId: "setl_1", gatewaySettlementUtr: "utr_1",
+          id: "payment",
+          amountPaise: 10_000n,
+          currency: "INR",
+          gatewaySettlementId: "setl_1",
+          gatewaySettlementUtr: "utr_1",
           gatewaySettledAt: new Date(evidence.settled_at * 1000),
         }),
         update: jest.fn(),
@@ -432,7 +615,8 @@ describe("PaymentsService gateway settlement evidence", () => {
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
     await (serviceWith(prisma) as any).applyGatewaySettlement({
-      ...evidence, settlement_id: "setl_other",
+      ...evidence,
+      settlement_id: "setl_other",
     });
     expect(prisma.payment.update).not.toHaveBeenCalled();
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);

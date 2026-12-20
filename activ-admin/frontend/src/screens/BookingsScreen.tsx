@@ -226,6 +226,11 @@ function BookingDetailsPanel({
   const [selectedRefundId, setSelectedRefundId] = useState('new');
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [refundMessage, setRefundMessage] = useState<string | null>(null);
+  const [cancellationPreview, setCancellationPreview] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelAcknowledged, setCancelAcknowledged] = useState(false);
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+  const [cancelMessage, setCancelMessage] = useState<string | null>(null);
   const slot = booking.slot;
   const allocations = booking.allocations || [];
   const firstAllocation = allocations[0]?.slot;
@@ -284,7 +289,44 @@ function BookingDetailsPanel({
     setRefundProviderRef('');
     setRefundReason('');
     setRefundMessage(null);
+    setCancellationPreview(null);
+    setCancelReason('');
+    setCancelAcknowledged(false);
+    setCancelMessage(null);
+    if (booking.status !== 'CANCELLED' && booking.status !== 'COMPLETED') {
+      AdminApi.getBookingCancellationPreview(booking.id)
+        .then(setCancellationPreview)
+        .catch((error) => setCancelMessage(error instanceof Error ? error.message : 'Unable to load cancellation preview'));
+    }
   }, [booking.id]);
+
+  const submitCancellation = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!cancellationPreview?.cancellationAllowed) {
+      setCancelMessage('This booking is not cancellable under the current policy.');
+      return;
+    }
+    if (!cancellationPreview.refundEligible && !cancelAcknowledged) {
+      setCancelMessage('Acknowledge the no-refund outcome before cancelling.');
+      return;
+    }
+    try {
+      setCancelSubmitting(true);
+      setCancelMessage(null);
+      await AdminApi.cancelBooking(booking.id, cancelReason.trim(), cancelAcknowledged);
+      setCancelMessage('Booking cancelled. The refund worker will process any eligible refund automatically.');
+      await onRefundInitiated();
+    } catch (error) {
+      setCancelMessage(error instanceof Error ? error.message : 'Failed to cancel booking');
+      try {
+        setCancellationPreview(await AdminApi.getBookingCancellationPreview(booking.id));
+      } catch {
+        // Preserve the original cancellation error.
+      }
+    } finally {
+      setCancelSubmitting(false);
+    }
+  };
 
   const handleRefundSelection = (value: string) => {
     setSelectedRefundId(value);
@@ -528,6 +570,55 @@ function BookingDetailsPanel({
             ['Refund eligibility', empty],
           ]}
         />
+        {booking.status !== 'CANCELLED' && booking.status !== 'COMPLETED' && (
+          <div className="refund-manager section-offset">
+            <h4>Cancel booking using the standard policy</h4>
+            {cancellationPreview ? (
+              <>
+                <DetailGrid
+                  items={[
+                    ['Cancellation eligible', cancellationPreview.cancellationAllowed ? 'Yes' : 'No'],
+                    ['Refund eligible', cancellationPreview.refundEligible ? 'Yes' : 'No'],
+                    ['Refundable net slot amount', formatMoney(cancellationPreview.refundableAmountPaise)],
+                    ['Retained platform fee', formatMoney(cancellationPreview.platformFeePaise)],
+                    ['Retained platform-fee GST', formatMoney(cancellationPreview.platformFeeGstPaise)],
+                    ['Cutoff', formatDateTime(cancellationPreview.cutoffAt)],
+                    ['Original payment source', cancellationPreview.paymentSource],
+                    ['Refund status', cancellationPreview.refundableAmountPaise > 0 ? 'Queued after cancellation' : 'No refund'],
+                  ]}
+                />
+                <form className="refund-form" onSubmit={submitCancellation}>
+                  <input
+                    className="input-control"
+                    placeholder="Cancellation reason"
+                    value={cancelReason}
+                    onChange={(event) => setCancelReason(event.target.value)}
+                  />
+                  {!cancellationPreview.refundEligible && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={cancelAcknowledged}
+                        onChange={(event) => setCancelAcknowledged(event.target.checked)}
+                      />{' '}
+                      I acknowledge that this cancellation has no refund.
+                    </label>
+                  )}
+                  <button
+                    className="btn btn-primary"
+                    disabled={cancelSubmitting || !cancellationPreview.cancellationAllowed}
+                    type="submit"
+                  >
+                    {cancelSubmitting ? 'Cancelling...' : 'Cancel booking'}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <p className="detail-empty">Loading authoritative cancellation preview...</p>
+            )}
+            {cancelMessage && <p className="refund-message">{cancelMessage}</p>}
+          </div>
+        )}
         {booking.status === 'CANCELLED' && (
           <div className="refund-manager section-offset">
             <div>

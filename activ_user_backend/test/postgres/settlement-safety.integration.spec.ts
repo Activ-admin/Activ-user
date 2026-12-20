@@ -328,6 +328,77 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
     expect(snapshotAfter).toEqual(snapshotBefore);
   });
 
+  it("posts an idempotent frozen cancellation adjustment for the original partner amounts", async () => {
+    const capture = await createCapture(88_200, 10_000);
+    const snapshot = {
+      ...capture.snapshot,
+      financial: {
+        ...(capture.snapshot as any).financial,
+        partnerEntitlementPaise: 88_200,
+      },
+    };
+    await prisma.booking.update({
+      where: { id: capture.bookingId },
+      data: { financialSnapshot: snapshot },
+    });
+    await prisma.financialEvent.create({
+      data: {
+        id: randomUUID(),
+        sourceEventKey: `cancellation-adjustment:${capture.bookingId}`,
+        eventType: "CANCELLATION_ADJUSTMENT",
+        bookingId: capture.bookingId,
+        paymentId: capture.paymentId,
+        occurredAt: new Date(),
+      },
+    });
+
+    const accountingWorker = new FinancialWorkerService(
+      prisma,
+      {} as never,
+      config({
+        CANCELLATION_ACCOUNTING_ENABLED: "true",
+        CANCELLATION_GST_REVERSAL_ENABLED: "true",
+        CANCELLATION_PLATFORM_SUBSIDY_REVERSAL_ENABLED: "true",
+      }) as never,
+      payoutProvider as never,
+    ) as any;
+    await accountingWorker.postLedgerEvents();
+    await accountingWorker.postLedgerEvents();
+
+    const journals = await prisma.$queryRaw<
+      Array<{ id: string; event_type: string }>
+    >`
+      SELECT id, event_type FROM financial_journal_entries
+      WHERE source_event_key = ${`cancellation-adjustment:${capture.bookingId}`}
+    `;
+    expect(journals).toEqual([
+      expect.objectContaining({ event_type: "CANCELLATION_ADJUSTMENT" }),
+    ]);
+    const postings = await prisma.$queryRaw<
+      Array<{ account: string; amount_paise: bigint }>
+    >`
+      SELECT account, amount_paise FROM financial_postings
+      WHERE journal_entry_id = ${journals[0].id}::uuid
+      ORDER BY account
+    `;
+    expect(postings).toEqual(
+      expect.arrayContaining([
+        { account: "PARTNER_ENTITLEMENT", amount_paise: 88_200n },
+        { account: "PARTNER_GROSS", amount_paise: -88_200n },
+        { account: "PARTNER_COMMISSION", amount_paise: 10_000n },
+        { account: "PARTNER_GROSS", amount_paise: -10_000n },
+      ]),
+    );
+    expect(postings.reduce((sum, item) => sum + item.amount_paise, 0n)).toBe(0n);
+    expect(
+      await prisma.financialJournalEntry.count({
+        where: {
+          sourceEventKey: `cancellation-adjustment:${capture.bookingId}`,
+        },
+      }),
+    ).toBe(1);
+  });
+
   it("rolls a failed allocation transaction back completely", async () => {
     const capture = await createCapture(777, 1);
     const before = await prisma.settlementBatch.findFirstOrThrow();

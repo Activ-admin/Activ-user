@@ -6,10 +6,14 @@ import {
 } from "@nestjs/common";
 import { BookingStatus, PaymentStatus, RefundStatus } from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
+import { BookingService } from "../booking/booking.service";
 
 @Injectable()
 export class AdminBookingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bookingCancellation: BookingService,
+  ) {}
 
   private refundableStatuses = new Set<PaymentStatus>([
     PaymentStatus.CAPTURED,
@@ -532,82 +536,21 @@ export class AdminBookingsService {
     return tx.payment.update({ where: { id: paymentId }, data: { status } });
   }
 
-  async cancel(bookingId: string, actorId: string, reason?: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const booking = await tx.booking.findUnique({
-        where: { id: bookingId },
-        include: { slot: true, payments: true, attempt: true },
-      });
-      if (!booking) throw new NotFoundException("Booking not found");
-      if (booking.status === BookingStatus.CANCELLED)
-        return { bookingId, status: booking.status };
-      if (
-        booking.status !== BookingStatus.CONFIRMED &&
-        booking.status !== BookingStatus.PENDING_PAYMENT
-      )
-        throw new ConflictException(
-          "Booking cannot be cancelled in its current state",
-        );
-
-      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${booking.slotId}::uuid FOR UPDATE`;
-
-      if (booking.status === BookingStatus.CONFIRMED) {
-        await tx.slot.update({
-          where: { id: booking.slotId },
-          data: {
-            bookedQuantity: { decrement: booking.attempt?.quantity ?? 1 },
-          },
-        });
-      }
-
-      const updated = await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          status: BookingStatus.CANCELLED,
-          events: {
-            create: {
-              fromStatus: String(booking.status),
-              toStatus: BookingStatus.CANCELLED,
-              actorId,
-              metadata: { reason: reason ?? null, adminCancel: true },
-            },
-          },
-        },
-        select: { id: true, publicCode: true, status: true },
-      });
-
-      const payment = booking.payments.find((p) => p.status === "CAPTURED");
-      let refund: { amountPaise: string; status: string } | null = null;
-      if (payment) {
-        const configuredRefundPercent = process.env.CANCELLATION_REFUND_PERCENT;
-        const refundPercent =
-          configuredRefundPercent === undefined ||
-          configuredRefundPercent.trim() === ""
-            ? 100
-            : Number(configuredRefundPercent);
-        const amount =
-          (payment.amountPaise * BigInt(refundPercent)) / BigInt(100);
-        const record = await tx.refund.create({
-          data: {
-            bookingId: booking.id,
-            paymentId: payment.id,
-            amountPaise: amount,
-          },
-        });
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: { status: "REFUND_PENDING" },
-        });
-        refund = { amountPaise: amount.toString(), status: record.status };
-      }
-      await tx.outboxEvent.create({
-        data: {
-          type: "BOOKING_CANCELLED",
-          aggregateId: booking.id,
-          payload: { bookingId: booking.id, userId: booking.userId },
-        },
-      });
-      return { booking: updated, refund };
+  async cancel(
+    bookingId: string,
+    actorId: string,
+    reason?: string,
+    options: { acceptChangedOutcome?: boolean } = {},
+  ) {
+    return this.bookingCancellation.cancelForAdmin(bookingId, actorId, reason, {
+      // Admin confirmation always acknowledges the current refund outcome;
+      // the shared operation still rechecks authoritative server time.
+      previewRefundEligible: true,
+      acceptChangedOutcome: options.acceptChangedOutcome,
     });
+  }
+
+  async cancellationPreview(bookingId: string) {
+    return this.bookingCancellation.getAdminCancellationPreview(bookingId);
   }
 }

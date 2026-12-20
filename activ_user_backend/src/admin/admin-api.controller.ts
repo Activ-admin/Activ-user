@@ -235,6 +235,10 @@ class CancelBookingDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  acceptChangedOutcome?: boolean;
 }
 
 class InitiateRefundDto {
@@ -585,7 +589,14 @@ export class AdminApiController {
     @Body() dto: CancelBookingDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.bookings.cancel(bookingId, user.id, dto.reason);
+    return this.bookings.cancel(bookingId, user.id, dto.reason, {
+      acceptChangedOutcome: dto.acceptChangedOutcome,
+    });
+  }
+
+  @Get("bookings/:bookingId/cancellation-preview")
+  cancellationPreview(@Param("bookingId", ParseUUIDPipe) bookingId: string) {
+    return this.bookings.cancellationPreview(bookingId);
   }
 
   @Post("bookings/:bookingId/refunds")

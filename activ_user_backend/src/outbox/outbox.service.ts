@@ -10,9 +10,16 @@ const HANDLED_EVENTS = new Set([
   "BOOKING_RESCHEDULED",
   "PAYMENT_FAILED",
   "PAYMENT_EXCEPTION_REVIEW",
+  "REFUND_PROCESSING",
+  "REFUND_PROVIDER_CONFIRMED",
+  "REFUND_FAILED",
+  "REFUND_EXCEPTION_REVIEW",
 ]);
 
-function messageFor(type: string): { title: string; body: string } {
+function messageFor(
+  type: string,
+  payload: Record<string, unknown> = {},
+): { title: string; body: string } {
   switch (type) {
     case "BOOKING_CONFIRMED":
       return {
@@ -22,7 +29,11 @@ function messageFor(type: string): { title: string; body: string } {
     case "BOOKING_CANCELLED":
       return {
         title: "Booking cancelled",
-        body: "Your ACTIV booking has been cancelled.",
+        body:
+          payload.refundableAmountPaise &&
+          Number(payload.refundableAmountPaise) > 0
+            ? "Your ACTIV booking has been cancelled. Your refund is queued for processing to the original payment source."
+            : "Your ACTIV booking has been cancelled. No refund is due because the cancellation was within 30 minutes of the slot.",
       };
     case "BOOKING_RESCHEDULED":
       return {
@@ -38,6 +49,26 @@ function messageFor(type: string): { title: string; body: string } {
       return {
         title: "Payment update",
         body: "Your payment requires support review.",
+      };
+    case "REFUND_PROCESSING":
+      return {
+        title: "Refund processing",
+        body: "Your refund request is being processed against the original payment.",
+      };
+    case "REFUND_PROVIDER_CONFIRMED":
+      return {
+        title: "Refund confirmed",
+        body: "Your refund was confirmed by the payment provider. Bank-credit timing depends on the provider and your bank.",
+      };
+    case "REFUND_FAILED":
+      return {
+        title: "Refund needs attention",
+        body: "Your refund could not be completed and requires support attention.",
+      };
+    case "REFUND_EXCEPTION_REVIEW":
+      return {
+        title: "Refund under review",
+        body: "Your refund requires support review before it can be completed.",
       };
     default:
       return {
@@ -86,7 +117,7 @@ export class OutboxService {
           };
           let createdId: string | undefined;
           if (payload.userId) {
-            const message = messageFor(event.type);
+            const message = messageFor(event.type, payload);
             const created = await this.prisma.$transaction(async (tx) => {
               const claimed = await tx.outboxEvent.updateMany({
                 where: { id: event.id, status: OutboxStatus.PENDING },
