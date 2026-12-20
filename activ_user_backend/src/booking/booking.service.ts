@@ -44,8 +44,10 @@ function hasRemainingUses(c: {
   attempts: { id: string }[];
 }) {
   const reserved = c._count.redemptions + c._count.attempts;
-  return (c.maxRedemptions === null || reserved < c.maxRedemptions) &&
-    c.redemptions.length + c.attempts.length < c.perUserLimit;
+  return (
+    (c.maxRedemptions === null || reserved < c.maxRedemptions) &&
+    c.redemptions.length + c.attempts.length < c.perUserLimit
+  );
 }
 
 @Injectable()
@@ -204,27 +206,31 @@ export class BookingService {
       "booking.venueAvailability.holdsDb",
       () => {
         const allocations = (this.prisma as any).bookingAttemptAllocation;
-        return allocations?.groupBy ? allocations.groupBy({
-          by: ["slotId"],
-          where: {
-            slotId: { in: slots.map((slot) => slot.id) },
-            attempt: {
-              status: {
-                in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+        return allocations?.groupBy
+          ? allocations.groupBy({
+              by: ["slotId"],
+              where: {
+                slotId: { in: slots.map((slot) => slot.id) },
+                attempt: {
+                  status: {
+                    in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+                  },
+                  expiresAt: { gt: new Date() },
+                },
               },
-              expiresAt: { gt: new Date() },
-            },
-          },
-          _sum: { inventoryQuantity: true },
-        }) : this.prisma.bookingAttempt.groupBy({
-          by: ["slotId"],
-          where: {
-            slotId: { in: slots.map((slot) => slot.id) },
-            status: { in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING] },
-            expiresAt: { gt: new Date() },
-          },
-          _sum: { quantity: true },
-        });
+              _sum: { inventoryQuantity: true },
+            })
+          : this.prisma.bookingAttempt.groupBy({
+              by: ["slotId"],
+              where: {
+                slotId: { in: slots.map((slot) => slot.id) },
+                status: {
+                  in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+                },
+                expiresAt: { gt: new Date() },
+              },
+              _sum: { quantity: true },
+            });
       },
       { slotCount: slots.length },
     );
@@ -238,7 +244,13 @@ export class BookingService {
           startsAt: { lt: nextDay },
           endsAt: { gt: day },
         },
-        select: { facilityId: true, startsAt: true, endsAt: true, participantCount: true, resourceQuantity: true },
+        select: {
+          facilityId: true,
+          startsAt: true,
+          endsAt: true,
+          participantCount: true,
+          resourceQuantity: true,
+        },
       }),
     ]);
     const configuredWindows = await this.partnerAvailabilityForFacilities(
@@ -248,7 +260,10 @@ export class BookingService {
 
     return timeSyncPerfStage("booking.venueAvailability.serialize", () => {
       const holds = new Map(
-        (activeHolds as any[]).map((hold) => [hold.slotId, hold._sum.inventoryQuantity ?? hold._sum.quantity ?? 0]),
+        (activeHolds as any[]).map((hold) => [
+          hold.slotId,
+          hold._sum.inventoryQuantity ?? hold._sum.quantity ?? 0,
+        ]),
       );
       const resourceCounts = new Map(
         resourceServices.map((service) => [
@@ -270,19 +285,28 @@ export class BookingService {
         .map((slot) => ({
           slot,
           availableQuantity:
-            (bookingConfigs.get(slot.facilityId)?.inventoryType === "PARTICIPANT"
+            (bookingConfigs.get(slot.facilityId)?.inventoryType ===
+            "PARTICIPANT"
               ? slot.capacity
-              : resourceCounts.get(slot.facilityId) ?? 1) -
+              : (resourceCounts.get(slot.facilityId) ?? 1)) -
             slot.bookedQuantity -
             (holds.get(slot.id) ?? 0) -
-            walkIns.filter(
-              (walkIn) =>
-                walkIn.facilityId === slot.facilityId &&
-                walkIn.startsAt < slot.endsAt &&
-                walkIn.endsAt > slot.startsAt,
-            ).reduce((sum, walkIn) => sum +
-              (bookingConfigs.get(slot.facilityId)?.inventoryType === "PARTICIPANT"
-                ? walkIn.participantCount : walkIn.resourceQuantity), 0),
+            walkIns
+              .filter(
+                (walkIn) =>
+                  walkIn.facilityId === slot.facilityId &&
+                  walkIn.startsAt < slot.endsAt &&
+                  walkIn.endsAt > slot.startsAt,
+              )
+              .reduce(
+                (sum, walkIn) =>
+                  sum +
+                  (bookingConfigs.get(slot.facilityId)?.inventoryType ===
+                  "PARTICIPANT"
+                    ? walkIn.participantCount
+                    : walkIn.resourceQuantity),
+                0,
+              ),
         }))
         // A previous generator could leave half-hour-shifted slots after the
         // schedule was corrected. Hide only unprotected stale slots; a slot
@@ -295,9 +319,10 @@ export class BookingService {
         )
         .filter((item) => {
           const config = bookingConfigs.get(item.slot.facilityId);
-          const minimum = config?.inventoryType === "PARTICIPANT"
-            ? config.minParticipants ?? 1
-            : config?.minResourceQuantity ?? 1;
+          const minimum =
+            config?.inventoryType === "PARTICIPANT"
+              ? (config.minParticipants ?? 1)
+              : (config?.minResourceQuantity ?? 1);
           return item.availableQuantity >= minimum;
         });
       return {
@@ -309,32 +334,60 @@ export class BookingService {
           const previewSubtotalPaiseByDuration: Record<string, string> = {};
           if (config) {
             const facilitySlots = availableSlots
-              .filter((item) => item.slot.facilityId === slot.facilityId && item.slot.startsAt >= slot.startsAt)
-              .sort((left, right) => left.slot.startsAt.getTime() - right.slot.startsAt.getTime());
+              .filter(
+                (item) =>
+                  item.slot.facilityId === slot.facilityId &&
+                  item.slot.startsAt >= slot.startsAt,
+              )
+              .sort(
+                (left, right) =>
+                  left.slot.startsAt.getTime() - right.slot.startsAt.getTime(),
+              );
             let end = slot.endsAt;
             for (let index = 0; index < facilitySlots.length; index++) {
               const next = facilitySlots[index].slot;
               if (index > 0 && next.startsAt.getTime() !== end.getTime()) break;
               end = next.endsAt;
-              const duration = Math.round((end.getTime() - slot.startsAt.getTime()) / 60_000);
-              const min = config.minDurationMinutes ?? config.baseSlotMinutes ?? duration;
+              const duration = Math.round(
+                (end.getTime() - slot.startsAt.getTime()) / 60_000,
+              );
+              const min =
+                config.minDurationMinutes ?? config.baseSlotMinutes ?? duration;
               const max = config.maxDurationMinutes ?? min;
-              const step = config.durationIncrementMinutes ?? config.baseSlotMinutes ?? duration;
-              if (duration >= min && duration <= max && (duration - min) % step === 0) {
+              const step =
+                config.durationIncrementMinutes ??
+                config.baseSlotMinutes ??
+                duration;
+              if (
+                duration >= min &&
+                duration <= max &&
+                (duration - min) % step === 0
+              ) {
                 validDurationMinutes.push(duration);
                 const selected = facilitySlots.slice(0, index + 1);
-                consecutiveSlotIdsByDuration[String(duration)] = selected.map((item) => item.slot.id);
-                maxBookableQuantityByDuration[String(duration)] = Math.min(...selected.map((item) => item.availableQuantity));
+                consecutiveSlotIdsByDuration[String(duration)] = selected.map(
+                  (item) => item.slot.id,
+                );
+                maxBookableQuantityByDuration[String(duration)] = Math.min(
+                  ...selected.map((item) => item.availableQuantity),
+                );
                 try {
-                  previewSubtotalPaiseByDuration[String(duration)] = calculateDynamicSubtotal({
-                    chargeModel: config.chargeModel!, pricingBasis: config.pricingBasis!,
-                    billingIntervalMinutes: config.billingIntervalMinutes!,
-                    participantCount: config.minParticipants!, resourceQuantity: config.minResourceQuantity!,
-                    intervals: selected.map((item) => ({
-                      pricePaise: item.slot.pricePaise,
-                      durationMinutes: Math.round((item.slot.endsAt.getTime() - item.slot.startsAt.getTime()) / 60_000),
-                    })),
-                  }).toString();
+                  previewSubtotalPaiseByDuration[String(duration)] =
+                    calculateDynamicSubtotal({
+                      chargeModel: config.chargeModel!,
+                      pricingBasis: config.pricingBasis!,
+                      billingIntervalMinutes: config.billingIntervalMinutes!,
+                      participantCount: config.minParticipants!,
+                      resourceQuantity: config.minResourceQuantity!,
+                      intervals: selected.map((item) => ({
+                        pricePaise: item.slot.pricePaise,
+                        durationMinutes: Math.round(
+                          (item.slot.endsAt.getTime() -
+                            item.slot.startsAt.getTime()) /
+                            60_000,
+                        ),
+                      })),
+                    }).toString();
                 } catch {
                   // Invalid pricing is rejected at activation/hold time; omit a misleading preview.
                 }
@@ -351,35 +404,44 @@ export class BookingService {
             availableQuantity,
             pricePaise: slot.pricePaise.toString(),
             currency: "INR",
-            ...(config ? {
-              serviceId: config.id,
-              validDurationMinutes,
-              consecutiveSlotIdsByDuration,
-              maxBookableQuantityByDuration,
-              previewSubtotalPaiseByDuration,
-              availableResourceQuantity: config.inventoryType === "RESOURCE" ? availableQuantity : config.resourceCount,
-              availableParticipantQuantity: config.inventoryType === "PARTICIPANT" ? availableQuantity : config.maxParticipants,
-              bookingConfig: {
-                version: config.bookingConfigVersion,
-                chargeModel: config.chargeModel,
-                bookingMode: config.bookingMode,
-                pricingBasis: config.pricingBasis,
-                inventoryType: config.inventoryType,
-                resourceCount: config.resourceCount,
-                resourceLabelSingular: config.resourceLabelSingular,
-                resourceLabelPlural: config.resourceLabelPlural,
-                minParticipants: config.minParticipants,
-                maxParticipants: config.maxParticipants,
-                maxParticipantsPerResource: config.maxParticipantsPerResource,
-                minResourceQuantity: config.minResourceQuantity,
-                maxResourceQuantity: config.maxResourceQuantity,
-                baseSlotMinutes: config.baseSlotMinutes,
-                minDurationMinutes: config.minDurationMinutes,
-                maxDurationMinutes: config.maxDurationMinutes,
-                durationIncrementMinutes: config.durationIncrementMinutes,
-                billingIntervalMinutes: config.billingIntervalMinutes,
-              },
-            } : {}),
+            ...(config
+              ? {
+                  serviceId: config.id,
+                  validDurationMinutes,
+                  consecutiveSlotIdsByDuration,
+                  maxBookableQuantityByDuration,
+                  previewSubtotalPaiseByDuration,
+                  availableResourceQuantity:
+                    config.inventoryType === "RESOURCE"
+                      ? availableQuantity
+                      : config.resourceCount,
+                  availableParticipantQuantity:
+                    config.inventoryType === "PARTICIPANT"
+                      ? availableQuantity
+                      : config.maxParticipants,
+                  bookingConfig: {
+                    version: config.bookingConfigVersion,
+                    chargeModel: config.chargeModel,
+                    bookingMode: config.bookingMode,
+                    pricingBasis: config.pricingBasis,
+                    inventoryType: config.inventoryType,
+                    resourceCount: config.resourceCount,
+                    resourceLabelSingular: config.resourceLabelSingular,
+                    resourceLabelPlural: config.resourceLabelPlural,
+                    minParticipants: config.minParticipants,
+                    maxParticipants: config.maxParticipants,
+                    maxParticipantsPerResource:
+                      config.maxParticipantsPerResource,
+                    minResourceQuantity: config.minResourceQuantity,
+                    maxResourceQuantity: config.maxResourceQuantity,
+                    baseSlotMinutes: config.baseSlotMinutes,
+                    minDurationMinutes: config.minDurationMinutes,
+                    maxDurationMinutes: config.maxDurationMinutes,
+                    durationIncrementMinutes: config.durationIncrementMinutes,
+                    billingIntervalMinutes: config.billingIntervalMinutes,
+                  },
+                }
+              : {}),
           };
         }),
         pagination: { total: availableSlots.length },
@@ -604,135 +666,165 @@ export class BookingService {
       throw new BadRequestException(
         "Exactly one court can be booked per attempt",
       );
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.bookingAttempt.findUnique({
-        where: { userId_idempotencyKey: { userId, idempotencyKey } },
-        include: { allocations: { include: { slot: true }, orderBy: { sortOrder: "asc" } } },
-      });
-      if (existing) return this.toAttemptResponse(existing);
-
-      await tx.$queryRaw`SELECT id FROM slots WHERE id = ${slotId}::uuid FOR UPDATE`;
-      const slot = await tx.slot.findUnique({
-        where: { id: slotId },
-        include: {
-          facility: {
+    return timePerfStage("booking.attempt.transaction", () =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.bookingAttempt.findUnique({
+            where: { userId_idempotencyKey: { userId, idempotencyKey } },
             include: {
-              partnerServices: {
-                where: { status: "APPROVED", isActive: true },
-                select: { id: true },
-              },
-              venue: {
-                include: {
-                  partnerProfile: {
-                    select: { id: true, city: true, state: true },
-                  },
-                },
-              },
-              activity: {
-                select: {
-                  status: true,
-                  venueActivities: {
-                    where: { status: "APPROVED" },
-                    select: { venueId: true },
-                  },
-                },
+              allocations: {
+                include: { slot: true },
+                orderBy: { sortOrder: "asc" },
               },
             },
-          },
-        },
-      });
-      if (
-        !slot ||
-        slot.status !== "AVAILABLE" ||
-        slot.startsAt <= new Date() ||
-        slot.facility.venue.status !== "PUBLISHED" ||
-        !slot.facility.venue.bookingAccept ||
-        slot.facility.partnerServices.length === 0 ||
-        slot.facility.activity.status !== "PUBLISHED" ||
-        !slot.facility.activity.venueActivities.some(
-          (link) => link.venueId === slot.facility.venueId,
-        )
-      )
-        throw new BadRequestException("Slot is not bookable");
-      const active = await tx.bookingAttempt.aggregate({
-        where: {
-          slotId,
-          status: {
-            in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
-          },
-          expiresAt: { gt: new Date() },
-        },
-        _sum: { quantity: true },
-      });
-      const [service, walkIns] = await Promise.all([
-        tx.partnerVenueService.findFirst({
-          where: {
-            facilityId: slot.facilityId,
-            status: "APPROVED",
-            isActive: true,
-          },
-          select: {
-            onboardingData: true,
-            answers: {
-              select: {
-                answer: true,
-                question: { select: { question: true } },
-              },
-            },
-          },
-        }),
-        tx.partnerWalkInReservation.count({
-          where: {
-            facilityId: slot.facilityId,
-            status: "RESERVED",
-            startsAt: { lt: slot.endsAt },
-            endsAt: { gt: slot.startsAt },
-          },
-        }),
-      ]);
-      const available =
-        this.resourceCount(service) -
-        slot.bookedQuantity -
-        (active._sum.quantity ?? 0) -
-        walkIns;
-      if (available < quantity)
-        throw new ConflictException("Selected slot is no longer available");
+          });
+          if (existing) return this.toAttemptResponse(existing);
 
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-      const policies = await this.financialPolicies.resolveForVenue(
-        tx,
-        slot.facility.venue.id,
-        slot.facility.venue.partnerId,
-        slot.facility.venue.partnerProfile?.state
-          ? {
-              countryCode: "IN",
-              stateCode: slot.facility.venue.partnerProfile.state,
-              cityCode: slot.facility.venue.cityCode,
-            }
-          : null,
-      );
-      const attempt = await tx.bookingAttempt.create({
-        data: {
-          userId,
-          slotId,
-          quantity,
-          expiresAt,
-          idempotencyKey,
-          quoteSnapshot: buildFinancialQuote(
-            slot.pricePaise * BigInt(quantity),
-            0n,
-            policies.partnerCommission,
-            policies.customerPlatformFee,
-          ),
-          allocations: { create: {
-            slotId, inventoryQuantity: quantity,
-            unitPricePaise: slot.pricePaise, sortOrder: 0,
-          } },
+          await tx.$queryRaw`SELECT id FROM slots WHERE id = ${slotId}::uuid FOR UPDATE`;
+          const slot = await tx.slot.findUnique({
+            where: { id: slotId },
+            include: {
+              facility: {
+                include: {
+                  partnerServices: {
+                    where: { status: "APPROVED", isActive: true },
+                    select: { id: true },
+                  },
+                  venue: {
+                    include: {
+                      partnerProfile: {
+                        select: { id: true, city: true, state: true },
+                      },
+                    },
+                  },
+                  activity: {
+                    select: {
+                      status: true,
+                      venueActivities: {
+                        where: { status: "APPROVED" },
+                        select: { venueId: true },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          });
+          if (
+            !slot ||
+            slot.status !== "AVAILABLE" ||
+            slot.startsAt <= new Date() ||
+            slot.facility.venue.status !== "PUBLISHED" ||
+            !slot.facility.venue.bookingAccept ||
+            slot.facility.partnerServices.length === 0 ||
+            slot.facility.activity.status !== "PUBLISHED" ||
+            !slot.facility.activity.venueActivities.some(
+              (link) => link.venueId === slot.facility.venueId,
+            )
+          )
+            throw new BadRequestException("Slot is not bookable");
+          const active = await tx.bookingAttempt.aggregate({
+            where: {
+              slotId,
+              status: {
+                in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+              },
+              expiresAt: { gt: new Date() },
+            },
+            _sum: { quantity: true },
+          });
+          const [service, walkIns] = await Promise.all([
+            tx.partnerVenueService.findFirst({
+              where: {
+                facilityId: slot.facilityId,
+                status: "APPROVED",
+                isActive: true,
+              },
+              select: {
+                onboardingData: true,
+                answers: {
+                  select: {
+                    answer: true,
+                    question: { select: { question: true } },
+                  },
+                },
+              },
+            }),
+            tx.partnerWalkInReservation.count({
+              where: {
+                facilityId: slot.facilityId,
+                status: "RESERVED",
+                startsAt: { lt: slot.endsAt },
+                endsAt: { gt: slot.startsAt },
+              },
+            }),
+          ]);
+          const available =
+            this.resourceCount(service) -
+            slot.bookedQuantity -
+            (active._sum.quantity ?? 0) -
+            walkIns;
+          if (available < quantity)
+            throw new ConflictException("Selected slot is no longer available");
+
+          const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+          const policies = await timePerfStage(
+            "booking.financialPolicies.resolve",
+            () =>
+              this.financialPolicies.resolveForVenue(
+                tx,
+                slot.facility.venue.id,
+                slot.facility.venue.partnerId,
+                slot.facility.venue.partnerProfile?.state
+                  ? {
+                      countryCode: "IN",
+                      stateCode: slot.facility.venue.partnerProfile.state,
+                      cityCode: slot.facility.venue.cityCode,
+                    }
+                  : null,
+                slot.facility.activityId,
+              ),
+          );
+          const attempt = await tx.bookingAttempt.create({
+            data: {
+              userId,
+              slotId,
+              quantity,
+              expiresAt,
+              idempotencyKey,
+              quoteSnapshot: buildFinancialQuote(
+                slot.pricePaise * BigInt(quantity),
+                0n,
+                policies.partnerCommission,
+                policies.customerPlatformFee,
+                "UNCLASSIFIED",
+                null,
+                (this.financialPolicies as any).gstConfig?.() ?? {
+                  enabled: false,
+                  jurisdiction: "INTRA_STATE",
+                },
+              ),
+              allocations: {
+                create: {
+                  slotId,
+                  inventoryQuantity: quantity,
+                  unitPricePaise: slot.pricePaise,
+                  sortOrder: 0,
+                },
+              },
+            },
+            include: {
+              allocations: {
+                include: { slot: true },
+                orderBy: { sortOrder: "asc" },
+              },
+            },
+          });
+          return this.toAttemptResponse(attempt);
         },
-        include: { allocations: { include: { slot: true }, orderBy: { sortOrder: "asc" } } },
-      });
-      return this.toAttemptResponse(attempt);
-    });
+        { maxWait: 5_000, timeout: 15_000 },
+      ),
+    );
   }
 
   async createDynamicAttempt(
@@ -750,160 +842,348 @@ export class BookingService {
   ) {
     if (!idempotencyKey)
       throw new BadRequestException("Idempotency-Key is required");
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.bookingAttempt.findUnique({
-        where: { userId_idempotencyKey: { userId, idempotencyKey } },
-        include: { allocations: { include: { slot: true }, orderBy: { sortOrder: "asc" } } },
-      });
-      if (existing) return this.toAttemptResponse(existing);
-
-      await tx.$queryRaw`SELECT id FROM partner_venue_services WHERE id = ${input.serviceId}::uuid FOR SHARE`;
-      const service = await tx.partnerVenueService.findFirst({
-        where: {
-          id: input.serviceId,
-          bookingConfigEnabled: true,
-          status: "APPROVED",
-          isActive: true,
-        },
-        include: {
-          facility: {
+    return timePerfStage("booking.dynamicAttempt.transaction", () =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.bookingAttempt.findUnique({
+            where: { userId_idempotencyKey: { userId, idempotencyKey } },
             include: {
-              venue: { include: { partnerProfile: true } },
-              activity: { include: { venueActivities: true } },
+              allocations: {
+                include: { slot: true },
+                orderBy: { sortOrder: "asc" },
+              },
             },
-          },
-        },
-      });
-      if (!service?.facility) throw new BadRequestException("Dynamic booking is not enabled for this activity");
-      if (service.facility.venue.status !== "PUBLISHED" ||
-          !service.facility.venue.bookingAccept ||
-          service.facility.activity.status !== "PUBLISHED" ||
-          !service.facility.activity.venueActivities.some((link) =>
-            link.venueId === service.facility!.venueId && link.status === "APPROVED"))
-        throw new BadRequestException("Activity is not currently bookable");
-      if (service.bookingConfigVersion !== input.configVersion)
-        throw new ConflictException("Booking configuration changed; refresh availability");
-      const required = [
-        service.chargeModel, service.bookingMode, service.pricingBasis,
-        service.inventoryType, service.resourceCount, service.minParticipants,
-        service.maxParticipants, service.minResourceQuantity,
-        service.maxResourceQuantity, service.baseSlotMinutes,
-        service.durationIncrementMinutes, service.billingIntervalMinutes,
-      ];
-      if (required.some((value) => value == null))
-        throw new BadRequestException("Activity booking configuration is incomplete");
-      if (input.participantCount < service.minParticipants! || input.participantCount > service.maxParticipants!)
-        throw new BadRequestException("Participant count is outside the configured range");
-      if (input.resourceQuantity < service.minResourceQuantity! || input.resourceQuantity > service.maxResourceQuantity!)
-        throw new BadRequestException("Resource quantity is outside the configured range");
-      if (service.maxParticipantsPerResource && input.participantCount > input.resourceQuantity * service.maxParticipantsPerResource)
-        throw new BadRequestException("Participant count exceeds the selected resource capacity");
-      const minDuration = service.minDurationMinutes ?? service.baseSlotMinutes!;
-      const maxDuration = service.maxDurationMinutes ?? minDuration;
-      if (input.durationMinutes < minDuration || input.durationMinutes > maxDuration ||
-          (input.durationMinutes - minDuration) % service.durationIncrementMinutes! !== 0)
-        throw new BadRequestException("Duration is outside the configured range");
+          });
+          if (existing) return this.toAttemptResponse(existing);
 
-      const start = await tx.slot.findFirst({
-        where: { id: input.startSlotId, facilityId: service.facilityId! },
-      });
-      if (!start) throw new BadRequestException("Start slot does not belong to this activity");
-      const desiredEnd = new Date(start.startsAt.getTime() + input.durationMinutes * 60_000);
-      const slots = await tx.slot.findMany({
-        where: {
-          facilityId: service.facilityId!, status: "AVAILABLE",
-          startsAt: { gte: start.startsAt, lt: desiredEnd },
-        },
-        orderBy: { startsAt: "asc" },
-      });
-      if (!slots.length || slots[0].id !== start.id || slots[slots.length - 1].endsAt.getTime() !== desiredEnd.getTime())
-        throw new ConflictException("A continuous interval is not available");
-      for (let index = 0; index < slots.length; index++) {
-        if (slots[index].endsAt <= slots[index].startsAt ||
-            (index > 0 && slots[index - 1].endsAt.getTime() !== slots[index].startsAt.getTime()))
-          throw new ConflictException("A continuous interval is not available");
-      }
-      const lockIds = slots.map((slot) => slot.id).sort();
-      await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
-
-      const inventoryQuantity = service.inventoryType === "PARTICIPANT"
-        ? input.participantCount : input.resourceQuantity;
-      const [holds, walkIns] = await Promise.all([
-        tx.bookingAttemptAllocation.groupBy({
-          by: ["slotId"],
-          where: {
-            slotId: { in: lockIds },
-            attempt: {
-              status: { in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING] },
-              expiresAt: { gt: new Date() },
+          await tx.$queryRaw`SELECT id FROM partner_venue_services WHERE id = ${input.serviceId}::uuid FOR SHARE`;
+          const service = await tx.partnerVenueService.findFirst({
+            where: {
+              id: input.serviceId,
+              bookingConfigEnabled: true,
+              status: "APPROVED",
+              isActive: true,
             },
-          },
-          _sum: { inventoryQuantity: true },
-        }),
-        tx.partnerWalkInReservation.findMany({
-          where: {
-            facilityId: service.facilityId!, status: "RESERVED",
-            startsAt: { lt: desiredEnd }, endsAt: { gt: start.startsAt },
-          },
-          select: { startsAt: true, endsAt: true, participantCount: true, resourceQuantity: true },
-        }),
-      ]);
-      const heldBySlot = new Map(holds.map((hold) => [hold.slotId, hold._sum.inventoryQuantity ?? 0]));
-      for (const slot of slots) {
-        const walkInQuantity = walkIns
-          .filter((item) => item.startsAt < slot.endsAt && item.endsAt > slot.startsAt)
-          .reduce((sum, item) => sum + (service.inventoryType === "PARTICIPANT" ? item.participantCount : item.resourceQuantity), 0);
-        const capacity = service.inventoryType === "PARTICIPANT" ? slot.capacity : service.resourceCount!;
-        if (capacity - slot.bookedQuantity - (heldBySlot.get(slot.id) ?? 0) - walkInQuantity < inventoryQuantity)
-          throw new ConflictException("Selected interval is no longer available");
-      }
+            include: {
+              facility: {
+                include: {
+                  venue: { include: { partnerProfile: true } },
+                  activity: { include: { venueActivities: true } },
+                },
+              },
+            },
+          });
+          if (!service?.facility)
+            throw new BadRequestException(
+              "Dynamic booking is not enabled for this activity",
+            );
+          const facility = service.facility;
+          if (
+            service.facility.venue.status !== "PUBLISHED" ||
+            !service.facility.venue.bookingAccept ||
+            service.facility.activity.status !== "PUBLISHED" ||
+            !service.facility.activity.venueActivities.some(
+              (link) =>
+                link.venueId === service.facility!.venueId &&
+                link.status === "APPROVED",
+            )
+          )
+            throw new BadRequestException("Activity is not currently bookable");
+          if (service.bookingConfigVersion !== input.configVersion)
+            throw new ConflictException(
+              "Booking configuration changed; refresh availability",
+            );
+          const required = [
+            service.chargeModel,
+            service.bookingMode,
+            service.pricingBasis,
+            service.inventoryType,
+            service.resourceCount,
+            service.minParticipants,
+            service.maxParticipants,
+            service.minResourceQuantity,
+            service.maxResourceQuantity,
+            service.baseSlotMinutes,
+            service.durationIncrementMinutes,
+            service.billingIntervalMinutes,
+          ];
+          if (required.some((value) => value == null))
+            throw new BadRequestException(
+              "Activity booking configuration is incomplete",
+            );
+          if (
+            input.participantCount < service.minParticipants! ||
+            input.participantCount > service.maxParticipants!
+          )
+            throw new BadRequestException(
+              "Participant count is outside the configured range",
+            );
+          if (
+            input.resourceQuantity < service.minResourceQuantity! ||
+            input.resourceQuantity > service.maxResourceQuantity!
+          )
+            throw new BadRequestException(
+              "Resource quantity is outside the configured range",
+            );
+          if (
+            service.maxParticipantsPerResource &&
+            input.participantCount >
+              input.resourceQuantity * service.maxParticipantsPerResource
+          )
+            throw new BadRequestException(
+              "Participant count exceeds the selected resource capacity",
+            );
+          const minDuration =
+            service.minDurationMinutes ?? service.baseSlotMinutes!;
+          const maxDuration = service.maxDurationMinutes ?? minDuration;
+          if (
+            input.durationMinutes < minDuration ||
+            input.durationMinutes > maxDuration ||
+            (input.durationMinutes - minDuration) %
+              service.durationIncrementMinutes! !==
+              0
+          )
+            throw new BadRequestException(
+              "Duration is outside the configured range",
+            );
 
-      let subtotalPaise: bigint;
-      try {
-        subtotalPaise = calculateDynamicSubtotal({
-          chargeModel: service.chargeModel!, pricingBasis: service.pricingBasis!,
-          billingIntervalMinutes: service.billingIntervalMinutes!,
-          participantCount: input.participantCount,
-          resourceQuantity: input.resourceQuantity,
-          occurrenceQuantity: input.occurrenceQuantity ?? 1,
-          intervals: slots.map((slot) => ({
-            pricePaise: slot.pricePaise,
-            durationMinutes: Math.round((slot.endsAt.getTime() - slot.startsAt.getTime()) / 60_000),
-          })),
+          const start = await tx.slot.findFirst({
+            where: { id: input.startSlotId, facilityId: service.facilityId! },
+          });
+          if (!start)
+            throw new BadRequestException(
+              "Start slot does not belong to this activity",
+            );
+          const desiredEnd = new Date(
+            start.startsAt.getTime() + input.durationMinutes * 60_000,
+          );
+          const slots = await tx.slot.findMany({
+            where: {
+              facilityId: service.facilityId!,
+              status: "AVAILABLE",
+              startsAt: { gte: start.startsAt, lt: desiredEnd },
+            },
+            orderBy: { startsAt: "asc" },
+          });
+          if (
+            !slots.length ||
+            slots[0].id !== start.id ||
+            slots[slots.length - 1].endsAt.getTime() !== desiredEnd.getTime()
+          )
+            throw new ConflictException(
+              "A continuous interval is not available",
+            );
+          for (let index = 0; index < slots.length; index++) {
+            if (
+              slots[index].endsAt <= slots[index].startsAt ||
+              (index > 0 &&
+                slots[index - 1].endsAt.getTime() !==
+                  slots[index].startsAt.getTime())
+            )
+              throw new ConflictException(
+                "A continuous interval is not available",
+              );
+          }
+          const lockIds = slots.map((slot) => slot.id).sort();
+          await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
+
+          const inventoryQuantity =
+            service.inventoryType === "PARTICIPANT"
+              ? input.participantCount
+              : input.resourceQuantity;
+          const [holds, walkIns] = await Promise.all([
+            tx.bookingAttemptAllocation.groupBy({
+              by: ["slotId"],
+              where: {
+                slotId: { in: lockIds },
+                attempt: {
+                  status: {
+                    in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+                  },
+                  expiresAt: { gt: new Date() },
+                },
+              },
+              _sum: { inventoryQuantity: true },
+            }),
+            tx.partnerWalkInReservation.findMany({
+              where: {
+                facilityId: service.facilityId!,
+                status: "RESERVED",
+                startsAt: { lt: desiredEnd },
+                endsAt: { gt: start.startsAt },
+              },
+              select: {
+                startsAt: true,
+                endsAt: true,
+                participantCount: true,
+                resourceQuantity: true,
+              },
+            }),
+          ]);
+          const heldBySlot = new Map(
+            holds.map((hold) => [
+              hold.slotId,
+              hold._sum.inventoryQuantity ?? 0,
+            ]),
+          );
+          for (const slot of slots) {
+            const walkInQuantity = walkIns
+              .filter(
+                (item) =>
+                  item.startsAt < slot.endsAt && item.endsAt > slot.startsAt,
+              )
+              .reduce(
+                (sum, item) =>
+                  sum +
+                  (service.inventoryType === "PARTICIPANT"
+                    ? item.participantCount
+                    : item.resourceQuantity),
+                0,
+              );
+            const capacity =
+              service.inventoryType === "PARTICIPANT"
+                ? slot.capacity
+                : service.resourceCount!;
+            if (
+              capacity -
+                slot.bookedQuantity -
+                (heldBySlot.get(slot.id) ?? 0) -
+                walkInQuantity <
+              inventoryQuantity
+            )
+              throw new ConflictException(
+                "Selected interval is no longer available",
+              );
+          }
+
+          let subtotalPaise: bigint;
+          try {
+            subtotalPaise = calculateDynamicSubtotal({
+              chargeModel: service.chargeModel!,
+              pricingBasis: service.pricingBasis!,
+              billingIntervalMinutes: service.billingIntervalMinutes!,
+              participantCount: input.participantCount,
+              resourceQuantity: input.resourceQuantity,
+              occurrenceQuantity: input.occurrenceQuantity ?? 1,
+              intervals: slots.map((slot) => ({
+                pricePaise: slot.pricePaise,
+                durationMinutes: Math.round(
+                  (slot.endsAt.getTime() - slot.startsAt.getTime()) / 60_000,
+                ),
+              })),
+            });
+          } catch (error) {
+            throw new BadRequestException(
+              error instanceof Error
+                ? error.message
+                : "Invalid pricing configuration",
+            );
+          }
+          const policies = await timePerfStage(
+            "booking.financialPolicies.resolve",
+            () =>
+              this.financialPolicies.resolveForVenue(
+                tx,
+                facility.venue.id,
+                facility.venue.partnerId,
+                facility.venue.partnerProfile?.state
+                  ? {
+                      countryCode: "IN",
+                      stateCode: facility.venue.partnerProfile.state,
+                      cityCode: facility.venue.cityCode,
+                    }
+                  : null,
+                facility.activityId,
+              ),
+          );
+          const attempt = await tx.bookingAttempt.create({
+            data: {
+              userId,
+              slotId: start.id,
+              quantity: inventoryQuantity,
+              participantCount: input.participantCount,
+              resourceQuantity: input.resourceQuantity,
+              occurrenceQuantity: input.occurrenceQuantity ?? 1,
+              durationMinutes: input.durationMinutes,
+              bookingConfigVersion: service.bookingConfigVersion,
+              chargeModelSnapshot: service.chargeModel,
+              pricingBasisSnapshot: service.pricingBasis,
+              expiresAt: new Date(Date.now() + 10 * 60_000),
+              idempotencyKey,
+              quoteSnapshot: buildFinancialQuote(
+                subtotalPaise,
+                0n,
+                policies.partnerCommission,
+                policies.customerPlatformFee,
+                "UNCLASSIFIED",
+                null,
+                (this.financialPolicies as any).gstConfig?.() ?? {
+                  enabled: false,
+                  jurisdiction: "INTRA_STATE",
+                },
+              ),
+              allocations: {
+                create: slots.map((slot, sortOrder) => ({
+                  slotId: slot.id,
+                  inventoryQuantity,
+                  unitPricePaise: slot.pricePaise,
+                  sortOrder,
+                })),
+              },
+            },
+            include: {
+              allocations: {
+                include: { slot: true },
+                orderBy: { sortOrder: "asc" },
+              },
+            },
+          });
+          return this.toAttemptResponse(attempt);
+        },
+        { maxWait: 5_000, timeout: 15_000 },
+      ),
+    );
+  }
+
+  /**
+   * Releases a checkout hold without deleting its audit trail or financial
+   * snapshot. The attempt row is locked so this is serialized with payment
+   * order creation; only a still-unpaid HELD attempt can transition here.
+   */
+  async releaseAttempt(userId: string, attemptId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM booking_attempts WHERE id = ${attemptId}::uuid FOR UPDATE`;
+        const attempt = await tx.bookingAttempt.findFirst({
+          where: { id: attemptId, userId },
+          select: {
+            id: true,
+            slotId: true,
+            status: true,
+            expiresAt: true,
+            booking: { select: { id: true, payments: { select: { id: true } } } },
+          },
         });
-      } catch (error) {
-        throw new BadRequestException(error instanceof Error ? error.message : "Invalid pricing configuration");
-      }
-      const policies = await this.financialPolicies.resolveForVenue(
-        tx, service.facility.venue.id, service.facility.venue.partnerId,
-        service.facility.venue.partnerProfile?.state ? {
-          countryCode: "IN", stateCode: service.facility.venue.partnerProfile.state,
-          cityCode: service.facility.venue.cityCode,
-        } : null,
-      );
-      const attempt = await tx.bookingAttempt.create({
-        data: {
-          userId, slotId: start.id, quantity: inventoryQuantity,
-          participantCount: input.participantCount,
-          resourceQuantity: input.resourceQuantity,
-          occurrenceQuantity: input.occurrenceQuantity ?? 1,
-          durationMinutes: input.durationMinutes,
-          bookingConfigVersion: service.bookingConfigVersion,
-          chargeModelSnapshot: service.chargeModel,
-          pricingBasisSnapshot: service.pricingBasis,
-          expiresAt: new Date(Date.now() + 10 * 60_000), idempotencyKey,
-          quoteSnapshot: buildFinancialQuote(subtotalPaise, 0n, policies.partnerCommission, policies.customerPlatformFee),
-          allocations: {
-            create: slots.map((slot, sortOrder) => ({
-              slotId: slot.id, inventoryQuantity,
-              unitPricePaise: slot.pricePaise, sortOrder,
-            })),
-          },
-        },
-        include: { allocations: { include: { slot: true }, orderBy: { sortOrder: "asc" } } },
-      });
-      return this.toAttemptResponse(attempt);
-    });
+        if (!attempt) throw new NotFoundException("Booking attempt not found");
+
+        // Keep this lock aligned with attempt creation and payment order
+        // creation so a release cannot race slot consumption.
+        await tx.$queryRaw`SELECT id FROM slots WHERE id = ${attempt.slotId}::uuid FOR UPDATE`;
+
+        if (attempt.status === AttemptStatus.RELEASED || attempt.status === AttemptStatus.EXPIRED) {
+          return { attemptId: attempt.id, status: attempt.status, alreadyReleased: true };
+        }
+        if (attempt.status !== AttemptStatus.HELD || attempt.booking) {
+          throw new ConflictException("Booking attempt is already being processed");
+        }
+        await tx.bookingAttempt.update({
+          where: { id: attempt.id },
+          data: { status: AttemptStatus.RELEASED },
+        });
+        return { attemptId: attempt.id, status: AttemptStatus.RELEASED, released: true };
+      },
+      { maxWait: 5_000, timeout: 15_000 },
+    );
   }
 
   async getBookings(userId: string, status?: string, page = 1, limit = 20) {
@@ -1221,7 +1501,9 @@ export class BookingService {
       if (booking.rescheduleCount >= 1)
         throw new ConflictException("A booking can be rescheduled only once");
       if (booking.allocations.length > 1)
-        throw new ConflictException("Multi-slot bookings require the versioned reschedule endpoint");
+        throw new ConflictException(
+          "Multi-slot bookings require the versioned reschedule endpoint",
+        );
       if (booking.slotId === newSlotId)
         throw new BadRequestException("Replacement slot must be different");
       if (new Date() >= new Date(booking.startsAt.getTime() - 30 * 60 * 1000))
@@ -1343,104 +1625,259 @@ export class BookingService {
     idempotencyKey: string | undefined,
     input: { serviceId: string; startSlotId: string; configVersion: number },
   ) {
-    if (!idempotencyKey) throw new BadRequestException("Idempotency-Key is required");
+    if (!idempotencyKey)
+      throw new BadRequestException("Idempotency-Key is required");
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
       const booking = await tx.booking.findFirst({
         where: { id: bookingId, userId },
-        include: { allocations: { include: { slot: true }, orderBy: { sortOrder: "asc" } } },
+        include: {
+          allocations: {
+            include: { slot: true },
+            orderBy: { sortOrder: "asc" },
+          },
+        },
       });
       if (!booking) throw new NotFoundException("Booking not found");
       if (booking.status !== BookingStatus.CONFIRMED)
-        throw new ConflictException("Only confirmed bookings can be rescheduled");
+        throw new ConflictException(
+          "Only confirmed bookings can be rescheduled",
+        );
       if (booking.rescheduleCount >= 1)
         throw new ConflictException("A booking can be rescheduled only once");
-      if (!booking.durationMinutes || !booking.participantCount || !booking.resourceQuantity || !booking.bookingConfigVersion)
-        throw new ConflictException("This booking uses the legacy reschedule contract");
+      if (
+        !booking.durationMinutes ||
+        !booking.participantCount ||
+        !booking.resourceQuantity ||
+        !booking.bookingConfigVersion
+      )
+        throw new ConflictException(
+          "This booking uses the legacy reschedule contract",
+        );
       if (new Date() >= new Date(booking.startsAt.getTime() - 30 * 60_000))
-        throw new ConflictException("Rescheduling is closed 30 minutes before the slot");
+        throw new ConflictException(
+          "Rescheduling is closed 30 minutes before the slot",
+        );
       await tx.$queryRaw`SELECT id FROM partner_venue_services WHERE id = ${input.serviceId}::uuid FOR SHARE`;
       const service = await tx.partnerVenueService.findFirst({
-        where: { id: input.serviceId, bookingConfigEnabled: true, status: "APPROVED", isActive: true },
+        where: {
+          id: input.serviceId,
+          bookingConfigEnabled: true,
+          status: "APPROVED",
+          isActive: true,
+        },
         include: { facility: { include: { venue: true } } },
       });
-      if (!service?.facility || service.bookingConfigVersion !== input.configVersion)
-        throw new ConflictException("Booking configuration changed; refresh availability");
-      if (service.bookingConfigVersion !== booking.bookingConfigVersion ||
-          service.chargeModel !== booking.chargeModelSnapshot ||
-          service.pricingBasis !== booking.pricingBasisSnapshot)
-        throw new ConflictException("The original booking configuration is no longer available");
-      const start = await tx.slot.findFirst({ where: { id: input.startSlotId, facilityId: service.facilityId! } });
-      if (!start || start.startsAt <= new Date()) throw new ConflictException("Replacement start slot is not available");
-      const desiredEnd = new Date(start.startsAt.getTime() + booking.durationMinutes * 60_000);
+      if (
+        !service?.facility ||
+        service.bookingConfigVersion !== input.configVersion
+      )
+        throw new ConflictException(
+          "Booking configuration changed; refresh availability",
+        );
+      if (
+        service.bookingConfigVersion !== booking.bookingConfigVersion ||
+        service.chargeModel !== booking.chargeModelSnapshot ||
+        service.pricingBasis !== booking.pricingBasisSnapshot
+      )
+        throw new ConflictException(
+          "The original booking configuration is no longer available",
+        );
+      const start = await tx.slot.findFirst({
+        where: { id: input.startSlotId, facilityId: service.facilityId! },
+      });
+      if (!start || start.startsAt <= new Date())
+        throw new ConflictException("Replacement start slot is not available");
+      const desiredEnd = new Date(
+        start.startsAt.getTime() + booking.durationMinutes * 60_000,
+      );
       const replacements = await tx.slot.findMany({
-        where: { facilityId: service.facilityId!, status: "AVAILABLE", startsAt: { gte: start.startsAt, lt: desiredEnd } },
+        where: {
+          facilityId: service.facilityId!,
+          status: "AVAILABLE",
+          startsAt: { gte: start.startsAt, lt: desiredEnd },
+        },
         orderBy: { startsAt: "asc" },
       });
-      if (!replacements.length || replacements[0].id !== start.id || replacements.at(-1)!.endsAt.getTime() !== desiredEnd.getTime())
-        throw new ConflictException("A continuous replacement interval is not available");
+      if (
+        !replacements.length ||
+        replacements[0].id !== start.id ||
+        replacements.at(-1)!.endsAt.getTime() !== desiredEnd.getTime()
+      )
+        throw new ConflictException(
+          "A continuous replacement interval is not available",
+        );
       for (let index = 1; index < replacements.length; index++)
-        if (replacements[index - 1].endsAt.getTime() !== replacements[index].startsAt.getTime())
-          throw new ConflictException("A continuous replacement interval is not available");
-      const oldAllocations = booking.allocations.length ? booking.allocations : [];
-      if (!oldAllocations.length) throw new ConflictException("Booking allocation history is missing");
-      const lockIds = [...new Set([...oldAllocations.map((item) => item.slotId), ...replacements.map((item) => item.id)])].sort();
+        if (
+          replacements[index - 1].endsAt.getTime() !==
+          replacements[index].startsAt.getTime()
+        )
+          throw new ConflictException(
+            "A continuous replacement interval is not available",
+          );
+      const oldAllocations = booking.allocations.length
+        ? booking.allocations
+        : [];
+      if (!oldAllocations.length)
+        throw new ConflictException("Booking allocation history is missing");
+      const lockIds = [
+        ...new Set([
+          ...oldAllocations.map((item) => item.slotId),
+          ...replacements.map((item) => item.id),
+        ]),
+      ].sort();
       await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
-      const inventoryQuantity = service.inventoryType === "PARTICIPANT" ? booking.participantCount : booking.resourceQuantity;
+      const inventoryQuantity =
+        service.inventoryType === "PARTICIPANT"
+          ? booking.participantCount
+          : booking.resourceQuantity;
       const [holds, walkIns] = await Promise.all([
         tx.bookingAttemptAllocation.groupBy({
           by: ["slotId"],
-          where: { slotId: { in: replacements.map((item) => item.id) }, attempt: {
-            status: { in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING] }, expiresAt: { gt: new Date() },
-          } },
+          where: {
+            slotId: { in: replacements.map((item) => item.id) },
+            attempt: {
+              status: {
+                in: [AttemptStatus.HELD, AttemptStatus.PAYMENT_PROCESSING],
+              },
+              expiresAt: { gt: new Date() },
+            },
+          },
           _sum: { inventoryQuantity: true },
         }),
         tx.partnerWalkInReservation.findMany({
-          where: { facilityId: service.facilityId!, status: "RESERVED", startsAt: { lt: desiredEnd }, endsAt: { gt: start.startsAt } },
-          select: { startsAt: true, endsAt: true, participantCount: true, resourceQuantity: true },
+          where: {
+            facilityId: service.facilityId!,
+            status: "RESERVED",
+            startsAt: { lt: desiredEnd },
+            endsAt: { gt: start.startsAt },
+          },
+          select: {
+            startsAt: true,
+            endsAt: true,
+            participantCount: true,
+            resourceQuantity: true,
+          },
         }),
       ]);
-      const held = new Map(holds.map((item) => [item.slotId, item._sum.inventoryQuantity ?? 0]));
-      const current = new Map(oldAllocations.map((item) => [item.slotId, item.inventoryQuantity]));
+      const held = new Map(
+        holds.map((item) => [item.slotId, item._sum.inventoryQuantity ?? 0]),
+      );
+      const current = new Map(
+        oldAllocations.map((item) => [item.slotId, item.inventoryQuantity]),
+      );
       for (const slot of replacements) {
-        const walkInQuantity = walkIns.filter((item) => item.startsAt < slot.endsAt && item.endsAt > slot.startsAt)
-          .reduce((sum, item) => sum + (service.inventoryType === "PARTICIPANT" ? item.participantCount : item.resourceQuantity), 0);
-        const capacity = service.inventoryType === "PARTICIPANT" ? slot.capacity : service.resourceCount!;
-        if (slot.bookedQuantity - (current.get(slot.id) ?? 0) + (held.get(slot.id) ?? 0) + walkInQuantity + inventoryQuantity > capacity)
-          throw new ConflictException("Replacement interval is no longer available");
+        const walkInQuantity = walkIns
+          .filter(
+            (item) =>
+              item.startsAt < slot.endsAt && item.endsAt > slot.startsAt,
+          )
+          .reduce(
+            (sum, item) =>
+              sum +
+              (service.inventoryType === "PARTICIPANT"
+                ? item.participantCount
+                : item.resourceQuantity),
+            0,
+          );
+        const capacity =
+          service.inventoryType === "PARTICIPANT"
+            ? slot.capacity
+            : service.resourceCount!;
+        if (
+          slot.bookedQuantity -
+            (current.get(slot.id) ?? 0) +
+            (held.get(slot.id) ?? 0) +
+            walkInQuantity +
+            inventoryQuantity >
+          capacity
+        )
+          throw new ConflictException(
+            "Replacement interval is no longer available",
+          );
       }
       let replacementSubtotal: bigint;
       try {
         replacementSubtotal = calculateDynamicSubtotal({
-          chargeModel: service.chargeModel!, pricingBasis: service.pricingBasis!,
+          chargeModel: service.chargeModel!,
+          pricingBasis: service.pricingBasis!,
           billingIntervalMinutes: service.billingIntervalMinutes!,
-          participantCount: booking.participantCount, resourceQuantity: booking.resourceQuantity,
+          participantCount: booking.participantCount,
+          resourceQuantity: booking.resourceQuantity,
           occurrenceQuantity: booking.occurrenceQuantity ?? 1,
-          intervals: replacements.map((slot) => ({ pricePaise: slot.pricePaise,
-            durationMinutes: Math.round((slot.endsAt.getTime() - slot.startsAt.getTime()) / 60_000) })),
+          intervals: replacements.map((slot) => ({
+            pricePaise: slot.pricePaise,
+            durationMinutes: Math.round(
+              (slot.endsAt.getTime() - slot.startsAt.getTime()) / 60_000,
+            ),
+          })),
         });
       } catch (error) {
-        throw new BadRequestException(error instanceof Error ? error.message : "Invalid replacement pricing");
+        throw new BadRequestException(
+          error instanceof Error
+            ? error.message
+            : "Invalid replacement pricing",
+        );
       }
       if (replacementSubtotal !== booking.subtotalPaise)
-        throw new ConflictException("Replacement interval must have the same price");
+        throw new ConflictException(
+          "Replacement interval must have the same price",
+        );
       for (const allocation of oldAllocations)
-        await tx.slot.update({ where: { id: allocation.slotId }, data: { bookedQuantity: { decrement: allocation.inventoryQuantity } } });
+        await tx.slot.update({
+          where: { id: allocation.slotId },
+          data: { bookedQuantity: { decrement: allocation.inventoryQuantity } },
+        });
       for (const slot of replacements)
-        await tx.slot.update({ where: { id: slot.id }, data: { bookedQuantity: { increment: inventoryQuantity } } });
+        await tx.slot.update({
+          where: { id: slot.id },
+          data: { bookedQuantity: { increment: inventoryQuantity } },
+        });
       await tx.bookingAllocation.deleteMany({ where: { bookingId } });
-      await tx.bookingAllocation.createMany({ data: replacements.map((slot, sortOrder) => ({
-        bookingId, slotId: slot.id, inventoryQuantity, unitPricePaise: slot.pricePaise, sortOrder,
-      })) });
+      await tx.bookingAllocation.createMany({
+        data: replacements.map((slot, sortOrder) => ({
+          bookingId,
+          slotId: slot.id,
+          inventoryQuantity,
+          unitPricePaise: slot.pricePaise,
+          sortOrder,
+        })),
+      });
       const updated = await tx.booking.update({
         where: { id: bookingId },
-        data: { slotId: start.id, startsAt: start.startsAt, rescheduleCount: { increment: 1 }, events: { create: {
-          fromStatus: BookingStatus.CONFIRMED, toStatus: BookingStatus.RESCHEDULED, actorId: userId,
-          metadata: { previousSlotIds: oldAllocations.map((item) => item.slotId), replacementSlotIds: replacements.map((item) => item.id), idempotencyKey },
-        } } },
-        select: { id: true, publicCode: true, status: true, rescheduleCount: true, startsAt: true, totalPaise: true },
+        data: {
+          slotId: start.id,
+          startsAt: start.startsAt,
+          rescheduleCount: { increment: 1 },
+          events: {
+            create: {
+              fromStatus: BookingStatus.CONFIRMED,
+              toStatus: BookingStatus.RESCHEDULED,
+              actorId: userId,
+              metadata: {
+                previousSlotIds: oldAllocations.map((item) => item.slotId),
+                replacementSlotIds: replacements.map((item) => item.id),
+                idempotencyKey,
+              },
+            },
+          },
+        },
+        select: {
+          id: true,
+          publicCode: true,
+          status: true,
+          rescheduleCount: true,
+          startsAt: true,
+          totalPaise: true,
+        },
       });
-      await tx.outboxEvent.create({ data: { type: "BOOKING_RESCHEDULED", aggregateId: bookingId, payload: { bookingId, userId } } });
+      await tx.outboxEvent.create({
+        data: {
+          type: "BOOKING_RESCHEDULED",
+          aggregateId: bookingId,
+          payload: { bookingId, userId },
+        },
+      });
       return { ...updated, totalPaise: updated.totalPaise.toString() };
     });
   }
@@ -1473,7 +1910,12 @@ export class BookingService {
       await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
       const booking = await tx.booking.findFirst({
         where: { id: bookingId, userId },
-        include: { slot: true, payments: true, attempt: true, allocations: true },
+        include: {
+          slot: true,
+          payments: true,
+          attempt: true,
+          allocations: true,
+        },
       });
       if (!booking) throw new NotFoundException("Booking not found");
       if (booking.status === BookingStatus.CANCELLED)
@@ -1491,17 +1933,23 @@ export class BookingService {
       const payment = booking.payments.find(
         (item) => item.status === "CAPTURED",
       );
-      const capacityAllocations = booking.allocations.length ? booking.allocations : [{
-        slotId: booking.slotId,
-        inventoryQuantity: booking.attempt?.quantity ?? 1,
-      }];
+      const capacityAllocations = booking.allocations.length
+        ? booking.allocations
+        : [
+            {
+              slotId: booking.slotId,
+              inventoryQuantity: booking.attempt?.quantity ?? 1,
+            },
+          ];
       const lockIds = capacityAllocations.map((item) => item.slotId).sort();
       await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
       if (booking.status === BookingStatus.CONFIRMED) {
         for (const allocation of capacityAllocations)
           await tx.slot.update({
             where: { id: allocation.slotId },
-            data: { bookedQuantity: { decrement: allocation.inventoryQuantity } },
+            data: {
+              bookedQuantity: { decrement: allocation.inventoryQuantity },
+            },
           });
       }
       const updated = await tx.booking.update({
@@ -1575,9 +2023,7 @@ export class BookingService {
         "UNCLASSIFIED";
       let partnerFundingBps: number | null = null;
       if (code) {
-        // Serialize competing holds for the last available redemption.
         const normalized = code.trim().toUpperCase();
-        await tx.$queryRaw`SELECT id FROM coupons WHERE code = ${normalized} FOR UPDATE`;
         const coupon = await tx.coupon.findFirst({
           where: {
             code: normalized,
@@ -1612,7 +2058,7 @@ export class BookingService {
         };
       };
       if (
-        frozen.schemaVersion !== 2 ||
+        (frozen.schemaVersion !== 2 && frozen.schemaVersion !== 3) ||
         !frozen.financial?.partnerCommission ||
         !frozen.financial.customerPlatformFee
       )
@@ -1624,6 +2070,19 @@ export class BookingService {
         frozen.financial.customerPlatformFee,
         discountFunding,
         partnerFundingBps,
+        (frozen as any).gst?.enabled
+          ? {
+              enabled: true,
+              jurisdiction: (frozen as any).gst.jurisdiction,
+              supplierTaxProfileVersion: (frozen as any).gst
+                .supplierTaxProfileVersion,
+              recipientTaxClassification: (frozen as any).gst
+                .recipientTaxClassification,
+            }
+          : ((this.financialPolicies as any).gstConfig?.() ?? {
+              enabled: false,
+              jurisdiction: "INTRA_STATE",
+            }),
       );
       const updated = await tx.bookingAttempt.update({
         where: { id: attempt.id },
@@ -1674,8 +2133,16 @@ export class BookingService {
         where: {
           status: BookingStatus.CONFIRMED,
           OR: [
-            { allocations: { some: {}, every: { slot: { endsAt: { lte: new Date() } } } } },
-            { allocations: { none: {} }, slot: { endsAt: { lte: new Date() } } },
+            {
+              allocations: {
+                some: {},
+                every: { slot: { endsAt: { lte: new Date() } } },
+              },
+            },
+            {
+              allocations: { none: {} },
+              slot: { endsAt: { lte: new Date() } },
+            },
           ],
         },
         select: { id: true },
@@ -1718,14 +2185,15 @@ export class BookingService {
       occurrenceQuantity: attempt.occurrenceQuantity ?? null,
       durationMinutes: attempt.durationMinutes ?? null,
       configVersion: attempt.bookingConfigVersion ?? null,
-      allocations: attempt.allocations?.map((allocation) => ({
-        slotId: allocation.slotId,
-        inventoryQuantity: allocation.inventoryQuantity,
-        unitPricePaise: allocation.unitPricePaise.toString(),
-        sortOrder: allocation.sortOrder,
-        startsAt: allocation.slot?.startsAt ?? null,
-        endsAt: allocation.slot?.endsAt ?? null,
-      })) ?? [],
+      allocations:
+        attempt.allocations?.map((allocation) => ({
+          slotId: allocation.slotId,
+          inventoryQuantity: allocation.inventoryQuantity,
+          unitPricePaise: allocation.unitPricePaise.toString(),
+          sortOrder: allocation.sortOrder,
+          startsAt: allocation.slot?.startsAt ?? null,
+          endsAt: allocation.slot?.endsAt ?? null,
+        })) ?? [],
     };
   }
 }

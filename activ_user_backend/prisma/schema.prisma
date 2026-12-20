@@ -85,6 +85,7 @@ enum FinancialPolicyScope {
   CITY
   PARTNER
   VENUE
+  ACTIVITY
 }
 
 enum ReviewStatus {
@@ -995,6 +996,7 @@ model FinancialPolicyRevision {
   cityCode      String?              @map("city_code")
   venueId       String?              @map("venue_id") @db.Uuid
   partnerId     String?              @map("partner_id") @db.Uuid
+  activityId    String?              @map("activity_id") @db.Uuid
   rateBps       Int                  @map("rate_bps")
   version       Int
   effectiveFrom DateTime             @map("effective_from")
@@ -1010,6 +1012,7 @@ model FinancialPolicyRevision {
   @@index([countryCode, stateCode, cityCode, policyType, effectiveFrom])
   @@index([venueId, policyType, effectiveFrom])
   @@index([partnerId, policyType, effectiveFrom])
+  @@index([venueId, activityId, policyType, effectiveFrom])
   @@map("financial_policy_revisions")
 }
 

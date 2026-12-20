@@ -278,7 +278,14 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
         hold_reason: string;
         amount_paise: bigint;
       }>
-    >`SELECT id, status, hold_reason, amount_paise FROM settlement_batches`;
+    >`SELECT id, status, hold_reason, amount_paise FROM settlement_batches
+       WHERE id IN (
+         SELECT batch_id FROM settlement_allocations
+         WHERE journal_entry_id IN (${Prisma.join([
+           Prisma.sql`${first.journalId}::uuid`,
+           Prisma.sql`${second.journalId}::uuid`,
+         ])})
+       )`;
     expect(batches).toHaveLength(1);
     expect(batches[0]).toMatchObject({
       status: "HELD",
@@ -291,15 +298,18 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
         amount_paise: bigint;
       }>
     >`SELECT journal_entry_id, amount_paise FROM settlement_allocations
-       ORDER BY amount_paise`;
+       WHERE journal_entry_id IN (${Prisma.join([
+         Prisma.sql`${first.journalId}::uuid`,
+         Prisma.sql`${second.journalId}::uuid`,
+       ])}) ORDER BY amount_paise`;
     expect(allocations).toEqual([
       { journal_entry_id: first.journalId, amount_paise: 800n },
       { journal_entry_id: second.journalId, amount_paise: 1_200n },
     ]);
 
     await (service as any).generateSettlementBatches();
-    expect(await prisma.settlementAllocation.count()).toBe(2);
-    expect(await prisma.settlementBatch.count()).toBe(1);
+    expect(await prisma.settlementAllocation.count({ where: { journalEntryId: { in: [first.journalId, second.journalId] } } })).toBe(2);
+    expect(await prisma.settlementBatch.count({ where: { partnerId } })).toBe(1);
     expect(await prisma.payoutAttempt.count()).toBe(0);
 
     const commissions = await prisma.$queryRaw<Array<{ amount: bigint }>>`

@@ -237,6 +237,11 @@ function BookingDetailsPanel({
   const profile = venue?.partnerProfile;
   const payment = booking.payments?.[0];
   const coupon = booking.attempt?.coupon;
+  const snapshot = booking.financialSnapshot || {};
+  const financial = snapshot.financial || {};
+  const gst = snapshot.gst || {};
+  const platformFee = financial.customerPlatformFee?.amountPaise;
+  const platformFeeGst = gst.customerPlatformFee?.totalPaise;
   const totalRefunded = (booking.refunds || []).reduce(
     (total: number, refund: any) => total + Number(refund.amountPaise ?? 0),
     0,
@@ -356,13 +361,8 @@ function BookingDetailsPanel({
 
       <div className="user-summary-grid booking-summary">
         <SummaryCard label="Total Amount" value={formatMoney(booking.totalPaise)} />
-<<<<<<< Updated upstream
         <SummaryCard label="Payment Status" value={payment?.status?.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (char: string) => char.toUpperCase()) || empty} />
-        <SummaryCard label="Duration" value={minutesBetween(slot?.startsAt, slot?.endsAt)} />
-=======
-        <SummaryCard label="Payment Status" value={payment?.status || empty} />
         <SummaryCard label="Duration" value={booking.durationMinutes ? `${booking.durationMinutes} min` : minutesBetween(bookingStart, bookingEnd)} />
->>>>>>> Stashed changes
         <SummaryCard label="Status" value={booking.status || empty} />
       </div>
 
@@ -501,6 +501,8 @@ function BookingDetailsPanel({
             ['Base price', formatMoney(booking.subtotalPaise)],
             ['Discount', `-${formatMoney(booking.discountPaise)}`],
             ['Slot price', formatMoney(slot?.pricePaise)],
+            ['User Platform Fee (excl. GST)', platformFee == null ? empty : formatMoney(platformFee)],
+            ['GST on User Platform Fee', platformFeeGst == null ? empty : formatMoney(platformFeeGst)],
             ['Total', formatMoney(booking.totalPaise)],
             ['Paid', formatMoney(payment?.amountPaise)],
             ['Refunded', formatMoney(totalRefunded)],

@@ -21,6 +21,7 @@ class BookSlotController extends Notifier<BookSlotState> {
   List<String> get activityNames => state.activityNames;
   DateTime? get selectedDate => state.selectedDate;
   DateTime? get selectedStartTime => state.selectedStartTime;
+  Future<Map<String, dynamic>>? get attemptInFlight => _attemptInFlight;
   int get selectedDurationMinutes => state.selectedDurationMinutes;
   List<String> get selectedCourtIds => state.selectedCourtIds;
   int get playerCount => state.playerCount;
@@ -33,7 +34,8 @@ class BookSlotController extends Notifier<BookSlotState> {
       final starts = DateTime.tryParse('${item['startsAt']}');
       final matchesSelectedTime =
           state.selectedStartTime == null ||
-          (starts != null && toIndiaTime(starts) == state.selectedStartTime);
+          (starts != null &&
+              starts.toUtc() == state.selectedStartTime?.toUtc());
       if ((slotId != null && item['slotId']?.toString() == slotId) ||
           (slotId == null &&
               matchesSelectedTime &&
@@ -303,11 +305,15 @@ class BookSlotController extends Notifier<BookSlotState> {
           maxResourceQuantity,
         ),
       );
+      if (!hasValidSelection()) clearSelection();
     }
   }
 
   void selectStartTime(DateTime startTime) {
-    state = state.copyWith(selectedStartTime: startTime, clearCourtIds: true);
+    state = state.copyWith(
+      selectedStartTime: startTime.toUtc(),
+      clearCourtIds: true,
+    );
     final courts = getAvailableCourtsForSelectedTime();
     if (courts.length == 1) {
       selectCourt(courts.first.id);
@@ -329,6 +335,42 @@ class BookSlotController extends Notifier<BookSlotState> {
         maxResourceQuantity,
       ),
     );
+  }
+
+  void clearSelection() {
+    state = state.copyWith(clearStartTime: true, clearCourtIds: true);
+  }
+
+  bool hasValidSelection({int? requiredPricePaise}) {
+    final selected = state.selectedStartTime;
+    final slotId = selectedSlotId;
+    if (selected == null || slotId == null) return false;
+    final courts = getAvailableCourtsForSelectedTime(
+      requiredPricePaise: requiredPricePaise,
+    );
+    for (final court in courts) {
+      if (court.id == slotId &&
+          court.availableQuantity >= state.resourceQuantity) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool selectedStartTimeInPeriod(String period) {
+    final selected = state.selectedStartTime;
+    if (selected == null) return false;
+    final hour = toIndiaTime(selected).hour;
+    switch (period) {
+      case 'Noon':
+        return hour >= 12 && hour <= 15;
+      case 'Evening':
+        return hour >= 16 && hour <= 19;
+      case 'Night':
+        return hour >= 20 && hour <= 23;
+      default:
+        return hour >= 0 && hour <= 11;
+    }
   }
 
   void updatePlayerCount(int count) {
@@ -397,7 +439,7 @@ class BookSlotController extends Notifier<BookSlotState> {
     final times = <DateTime>{};
     for (final item in state.availability) {
       final rawStarts = DateTime.tryParse('${item['startsAt']}');
-      final starts = rawStarts != null ? toIndiaTime(rawStarts) : null;
+      final starts = rawStarts?.toUtc();
       if (starts != null &&
           _isBookable(item) &&
           _matchesActivity(item) &&
@@ -436,7 +478,7 @@ class BookSlotController extends Notifier<BookSlotState> {
       if (!_matchesDuration(item)) continue;
       if (!_matchesPrice(item, requiredPricePaise)) continue;
       final hour = starts.hour;
-      if (hour >= startHour && hour <= endHour) times.add(starts);
+      if (hour >= startHour && hour <= endHour) times.add(startsUtc.toUtc());
     }
     final list = times.toList()..sort();
     return list;
@@ -450,8 +492,10 @@ class BookSlotController extends Notifier<BookSlotState> {
     final courts = <CourtModel>[];
     for (final item in state.availability) {
       final rawStarts = DateTime.tryParse('${item['startsAt']}');
-      final starts = rawStarts != null ? toIndiaTime(rawStarts) : null;
-      if (starts == null || starts != selectedStartTime || !_isBookable(item)) {
+      final starts = rawStarts?.toUtc();
+      if (starts == null ||
+          starts != selectedStartTime.toUtc() ||
+          !_isBookable(item)) {
         continue;
       }
       if (!_matchesDuration(item)) continue;
@@ -469,8 +513,10 @@ class BookSlotController extends Notifier<BookSlotState> {
     int count = 0;
     for (final item in state.availability) {
       final rawStarts = DateTime.tryParse('${item['startsAt']}');
-      final starts = rawStarts != null ? toIndiaTime(rawStarts) : null;
-      if (starts == null || starts != slotStart || !_isBookable(item)) continue;
+      final starts = rawStarts?.toUtc();
+      if (starts == null || starts != slotStart.toUtc() || !_isBookable(item)) {
+        continue;
+      }
       if (!_matchesDuration(item)) continue;
       if (!_matchesActivity(item)) continue;
       if (!_matchesPrice(item, requiredPricePaise)) continue;
@@ -481,9 +527,9 @@ class BookSlotController extends Notifier<BookSlotState> {
 
   int getDurationForSlot(DateTime slotStart) {
     for (final item in state.availability) {
-      final starts = DateTime.tryParse('${item['startsAt']}')?.toLocal();
-      if (starts == null || starts != slotStart) continue;
-      final ends = DateTime.tryParse('${item['endsAt']}')?.toLocal();
+      final starts = DateTime.tryParse('${item['startsAt']}')?.toUtc();
+      if (starts == null || starts != slotStart.toUtc()) continue;
+      final ends = DateTime.tryParse('${item['endsAt']}')?.toUtc();
       if (ends != null) return ends.difference(starts).inMinutes;
     }
     return state.selectedDurationMinutes;
@@ -516,7 +562,7 @@ class BookSlotController extends Notifier<BookSlotState> {
     for (final item in state.availability) {
       final starts = DateTime.tryParse('${item['startsAt']}');
       if (starts == null ||
-          toIndiaTime(starts) != selected ||
+          starts.toUtc() != selected.toUtc() ||
           !_isBookable(item) ||
           !_matchesActivity(item)) {
         continue;
@@ -584,8 +630,9 @@ class BookSlotController extends Notifier<BookSlotState> {
     final slotId = slot['slotId']?.toString() ?? '';
     final facilityId = slot['facilityId']?.toString() ?? '';
     final starts =
-        DateTime.tryParse('${slot['startsAt']}')?.toLocal() ?? DateTime.now();
-    final ends = DateTime.tryParse('${slot['endsAt']}')?.toLocal() ?? starts;
+        DateTime.tryParse('${slot['startsAt']}')?.toUtc() ??
+        DateTime.now().toUtc();
+    final ends = DateTime.tryParse('${slot['endsAt']}')?.toUtc() ?? starts;
     return CourtModel(
       id: slotId,
       name: state.facilities[facilityId] ?? 'Court',

@@ -1,4 +1,8 @@
-import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import {
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
   FinancialPolicyRevision,
@@ -7,29 +11,52 @@ import {
   Prisma,
 } from "@prisma/client";
 import { partnerPolicyScopeApproved } from "./financial-policy-config";
+import {
+  calculateGstComponents,
+  fixedGstConfigFromEnvironment,
+  GstConfig,
+} from "./gst";
+import { timePerfStage } from "../common/perf-timing";
 
 export type AppliedFinancialPolicy = Pick<
   FinancialPolicyRevision,
   "id" | "policyType" | "scope" | "rateBps" | "version" | "effectiveFrom"
->;
+> & { activityId?: string | null };
 
 export type FinancialQuote = {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   subtotal: number;
   discount: number;
   fees: number;
-  tax: 0;
+  tax: number;
   total: number;
   currency: "INR";
   financial: {
     slotAmountPaise: number;
+    activityId?: string | null;
     netSlotAmountPaise: number;
-    discountFunding: "NONE" | "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED";
+    discountFunding:
+      "NONE" | "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED";
     platformFundedDiscountPaise: number;
     partnerFundedDiscountPaise: number;
     partnerNetBasePaise: number;
     partnerCommission: PolicyCharge;
     customerPlatformFee: PolicyCharge;
+    partnerEntitlementPaise: number;
+    grossActivFeeRevenuePaise: number;
+  };
+  gst?: {
+    enabled: true;
+    configVersion: "fixed-18-v1";
+    rateBps: 1800;
+    jurisdiction: string;
+    partnerCommission: ReturnType<typeof calculateGstComponents>;
+    customerPlatformFee: ReturnType<typeof calculateGstComponents>;
+    totalGstPaise: number;
+    finalCustomerPayablePaise: number;
+    finalPartnerEntitlementPaise: number;
+    supplierTaxProfileVersion?: string;
+    recipientTaxClassification?: "B2B" | "B2C" | "UNRESOLVED";
   };
 };
 
@@ -41,6 +68,7 @@ export type FinancialPolicyLocation = {
 
 type PolicyCharge = {
   policyId: string;
+  activityId?: string | null;
   version: number;
   scope: FinancialPolicyScope;
   rateBps: number;
@@ -48,8 +76,18 @@ type PolicyCharge = {
   amountPaise: number;
 };
 
+type FinancialPolicyInput = Omit<AppliedFinancialPolicy, "id"> & {
+  id?: string;
+  policyId?: string;
+};
+
 export function roundBpsPaise(amountPaise: bigint, rateBps: number): bigint {
-  if (amountPaise < 0n || !Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10_000)
+  if (
+    amountPaise < 0n ||
+    !Number.isInteger(rateBps) ||
+    rateBps < 0 ||
+    rateBps > 10_000
+  )
     throw new RangeError("Invalid financial policy input");
   return (amountPaise * BigInt(rateBps) + 5_000n) / 10_000n;
 }
@@ -61,9 +99,12 @@ function jsonNumber(value: bigint): number {
   return number;
 }
 
-function charge(policy: AppliedFinancialPolicy, base: bigint): PolicyCharge {
+function charge(policy: FinancialPolicyInput, base: bigint): PolicyCharge {
+  const policyId = policy.id ?? policy.policyId;
+  if (!policyId) throw new RangeError("Financial policy identity is required");
   return {
-    policyId: policy.id,
+    policyId,
+    activityId: policy.activityId,
     version: policy.version,
     scope: policy.scope,
     rateBps: policy.rateBps,
@@ -75,32 +116,56 @@ function charge(policy: AppliedFinancialPolicy, base: bigint): PolicyCharge {
 export function buildFinancialQuote(
   slotAmountPaise: bigint,
   discountPaise: bigint,
-  partnerCommission: AppliedFinancialPolicy,
-  customerPlatformFee: AppliedFinancialPolicy,
-  discountFunding: "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" = "UNCLASSIFIED",
+  partnerCommission: FinancialPolicyInput,
+  customerPlatformFee: FinancialPolicyInput,
+  discountFunding:
+    "UNCLASSIFIED" | "PLATFORM" | "PARTNER" | "SHARED" = "UNCLASSIFIED",
   partnerFundingBps: number | null = null,
+  gst: GstConfig = { enabled: false, jurisdiction: "INTRA_STATE" },
 ): FinancialQuote {
-  const discount = discountPaise > slotAmountPaise ? slotAmountPaise : discountPaise;
+  const discount =
+    discountPaise > slotAmountPaise ? slotAmountPaise : discountPaise;
   const net = slotAmountPaise - discount;
   const funding = discount === 0n ? "NONE" : discountFunding;
-  const partnerFunded = funding === "PARTNER" ? discount
-    : funding === "PLATFORM" ? 0n
-      : funding === "SHARED" && Number.isInteger(partnerFundingBps)
-        ? roundBpsPaise(discount, partnerFundingBps!) : 0n;
-  const platformFunded = funding === "PLATFORM" || funding === "SHARED"
-    ? discount - partnerFunded : 0n;
+  const partnerFunded =
+    funding === "PARTNER"
+      ? discount
+      : funding === "PLATFORM"
+        ? 0n
+        : funding === "SHARED" && Number.isInteger(partnerFundingBps)
+          ? roundBpsPaise(discount, partnerFundingBps!)
+          : 0n;
+  const platformFunded =
+    funding === "PLATFORM" || funding === "SHARED"
+      ? discount - partnerFunded
+      : 0n;
   const partnerNetBase = slotAmountPaise - partnerFunded;
   const platformFee = roundBpsPaise(net, customerPlatformFee.rateBps);
-  return {
-    schemaVersion: 2,
+  const commission = roundBpsPaise(partnerNetBase, partnerCommission.rateBps);
+  const commissionGst = gst.enabled
+    ? calculateGstComponents(commission, gst.jurisdiction)
+    : null;
+  const platformFeeGst = gst.enabled
+    ? calculateGstComponents(platformFee, gst.jurisdiction)
+    : null;
+  const gstTotal =
+    BigInt(commissionGst?.totalPaise ?? 0) +
+    BigInt(platformFeeGst?.totalPaise ?? 0);
+  const entitlement =
+    partnerNetBase - commission - BigInt(commissionGst?.totalPaise ?? 0);
+  const customerPayable =
+    net + platformFee + BigInt(platformFeeGst?.totalPaise ?? 0);
+  const result: FinancialQuote = {
+    schemaVersion: gst.enabled ? 3 : 2,
     subtotal: jsonNumber(slotAmountPaise),
     discount: jsonNumber(discount),
     fees: jsonNumber(platformFee),
-    tax: 0,
-    total: jsonNumber(net + platformFee),
+    tax: jsonNumber(gstTotal),
+    total: jsonNumber(customerPayable),
     currency: "INR",
     financial: {
       slotAmountPaise: jsonNumber(slotAmountPaise),
+      activityId: partnerCommission.activityId ?? null,
       netSlotAmountPaise: jsonNumber(net),
       discountFunding: funding,
       platformFundedDiscountPaise: jsonNumber(platformFunded),
@@ -108,24 +173,61 @@ export function buildFinancialQuote(
       partnerNetBasePaise: jsonNumber(partnerNetBase),
       partnerCommission: charge(partnerCommission, partnerNetBase),
       customerPlatformFee: charge(customerPlatformFee, net),
+      partnerEntitlementPaise: jsonNumber(entitlement),
+      grossActivFeeRevenuePaise: jsonNumber(commission + platformFee),
     },
   };
+  if (gst.enabled && commissionGst && platformFeeGst)
+    result.gst = {
+      enabled: true,
+      configVersion: "fixed-18-v1",
+      rateBps: 1800,
+      jurisdiction: gst.jurisdiction,
+      partnerCommission: commissionGst,
+      customerPlatformFee: platformFeeGst,
+      totalGstPaise: jsonNumber(gstTotal),
+      finalCustomerPayablePaise: jsonNumber(customerPayable),
+      finalPartnerEntitlementPaise: jsonNumber(entitlement),
+      supplierTaxProfileVersion: gst.supplierTaxProfileVersion,
+      recipientTaxClassification: gst.recipientTaxClassification,
+    };
+  return result;
 }
 
 @Injectable()
 export class FinancialPolicyService {
   constructor(@Optional() private readonly config?: ConfigService) {}
 
+  gstConfig(): GstConfig {
+    return fixedGstConfigFromEnvironment();
+  }
+
   async resolveForVenue(
     tx: Prisma.TransactionClient,
     venueId: string,
     partnerId: string,
     location: FinancialPolicyLocation | null,
+    activityId?: string,
     at = new Date(),
   ) {
     const [partnerCommission, customerPlatformFee] = await Promise.all([
-      this.resolve(tx, FinancialPolicyType.PARTNER_COMMISSION, venueId, partnerId, location, at),
-      this.resolve(tx, FinancialPolicyType.CUSTOMER_PLATFORM_FEE, venueId, partnerId, location, at),
+      this.resolve(
+        tx,
+        FinancialPolicyType.PARTNER_COMMISSION,
+        venueId,
+        partnerId,
+        location,
+        at,
+        activityId,
+      ),
+      this.resolve(
+        tx,
+        FinancialPolicyType.CUSTOMER_PLATFORM_FEE,
+        venueId,
+        partnerId,
+        location,
+        at,
+      ),
     ]);
     return { partnerCommission, customerPlatformFee };
   }
@@ -137,6 +239,7 @@ export class FinancialPolicyService {
     partnerId: string,
     location: FinancialPolicyLocation | null,
     at: Date,
+    activityId?: string,
   ): Promise<AppliedFinancialPolicy> {
     const active = {
       policyType,
@@ -147,32 +250,69 @@ export class FinancialPolicyService {
     const partnerScopeEnabled = partnerPolicyScopeApproved(
       this.config?.get<string>("FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED"),
     );
-    const targets = [
+    if (activityId) {
+      const activityLink = await tx.venueActivity.findFirst({
+        where: { venueId, activityId, status: "APPROVED" },
+        select: { activityId: true },
+      });
+      if (!activityLink)
+        throw new ServiceUnavailableException(
+          "Activity is not approved for this venue",
+        );
+    }
+    const targets: Prisma.FinancialPolicyRevisionWhereInput[] = [
+      ...(policyType === FinancialPolicyType.PARTNER_COMMISSION && activityId
+        ? [{ scope: FinancialPolicyScope.ACTIVITY, venueId, activityId }]
+        : []),
       { scope: FinancialPolicyScope.VENUE, venueId },
       ...(partnerScopeEnabled
         ? [{ scope: FinancialPolicyScope.PARTNER, partnerId }]
         : []),
-      ...(location ? [{
-        scope: FinancialPolicyScope.CITY,
-        countryCode: normalizeLocationPart(location.countryCode),
-        stateCode: normalizeLocationPart(location.stateCode),
-        cityCode: normalizeLocationPart(location.cityCode),
-      }] : []),
+      ...(location
+        ? [
+            {
+              scope: FinancialPolicyScope.CITY,
+              countryCode: normalizeLocationPart(location.countryCode),
+              stateCode: normalizeLocationPart(location.stateCode),
+              cityCode: normalizeLocationPart(location.cityCode),
+            },
+          ]
+        : []),
       { scope: FinancialPolicyScope.GLOBAL },
     ];
+    // Read all matching scopes in one transaction query, then apply the
+    // precedence order in memory. This keeps policy resolution consistent
+    // with the slot lock while avoiding up to five sequential round trips.
+    const policies = await timePerfStage(
+      `booking.financialPolicy.${policyType}.query`,
+      () =>
+        tx.financialPolicyRevision.findMany({
+          where: { AND: [active, { OR: targets }] },
+          orderBy: [{ effectiveFrom: "desc" }, { version: "desc" }],
+          select: {
+            id: true,
+            policyType: true,
+            scope: true,
+            rateBps: true,
+            version: true,
+            effectiveFrom: true,
+            activityId: true,
+            countryCode: true,
+            stateCode: true,
+            cityCode: true,
+            venueId: true,
+            partnerId: true,
+          },
+        }),
+      { targetCount: targets.length },
+    );
+
     for (const target of targets) {
-      const policy = await tx.financialPolicyRevision.findFirst({
-        where: { ...active, ...target },
-        orderBy: [{ effectiveFrom: "desc" }, { version: "desc" }],
-        select: {
-          id: true,
-          policyType: true,
-          scope: true,
-          rateBps: true,
-          version: true,
-          effectiveFrom: true,
-        },
-      });
+      const policy = policies.find((candidate) =>
+        Object.entries(target).every(
+          ([key, value]) => candidate[key as keyof typeof candidate] === value,
+        ),
+      );
       if (policy) return policy;
     }
     throw new ServiceUnavailableException(`No active ${policyType} policy`);

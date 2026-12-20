@@ -329,9 +329,15 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const platformFunding = BigInt(snapshot.financial.platformFundedDiscountPaise ?? 0);
     const fee = BigInt(snapshot.financial.customerPlatformFee.amountPaise);
     const commission = BigInt(snapshot.financial.partnerCommission.amountPaise);
+    const commissionGst = BigInt(snapshot.gst?.partnerCommission?.totalPaise ?? 0);
+    const platformFeeGst = BigInt(snapshot.gst?.customerPlatformFee?.totalPaise ?? 0);
     const classificationResolved =
-      ["NONE", "PLATFORM", "PARTNER", "SHARED"].includes(snapshot.financial.discountFunding) && snapshot.tax === 0;
-    const entitlement = partnerBase >= commission ? partnerBase - commission : 0n;
+      ["NONE", "PLATFORM", "PARTNER", "SHARED"].includes(snapshot.financial.discountFunding) &&
+      (snapshot.schemaVersion === 2 ? snapshot.tax === 0 :
+        snapshot.schemaVersion === 3 && snapshot.gst?.enabled === true &&
+        snapshot.gst.rateBps === 1_800 && snapshot.tax === Number(commissionGst + platformFeeGst));
+    const entitlement = BigInt(snapshot.financial.partnerEntitlementPaise ??
+      (partnerBase >= commission + commissionGst ? partnerBase - commission - commissionGst : 0n));
     const eligible = classificationResolved && partnerBase >= commission;
     const entryId = randomUUID();
     await tx.$executeRaw`
@@ -349,6 +355,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
     const postings: Posting[] = [
       { account: "CUSTOMER_COLLECTION", amount: row.amount_paise },
       { account: "CUSTOMER_PLATFORM_FEE", amount: -fee },
+      ...(platformFeeGst > 0n ? [{ account: "GST_ON_PLATFORM_FEE", amount: -platformFeeGst }] : []),
       { account: "PARTNER_GROSS", amount: -partnerBase },
     ];
     if (platformFunding > 0n)
@@ -362,6 +369,11 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       postings.push(
         { account: "RECOVERY_ADJUSTMENT", amount: commission },
         { account: "PARTNER_COMMISSION", amount: -commission },
+      );
+    if (commissionGst > 0n)
+      postings.push(
+        { account: "PARTNER_GROSS", amount: -commissionGst },
+        { account: "GST_ON_PARTNER_COMMISSION", amount: commissionGst },
       );
     if (entitlement > 0n)
       postings.push(
@@ -1037,6 +1049,12 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       schemaVersion?: number;
       total?: number;
       tax?: number;
+      gst?: {
+        enabled?: boolean;
+        rateBps?: number;
+        partnerCommission?: { totalPaise?: number };
+        customerPlatformFee?: { totalPaise?: number };
+      };
       financial?: {
         netSlotAmountPaise?: number;
         partnerNetBasePaise?: number;
@@ -1044,6 +1062,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         discountFunding?: string;
         customerPlatformFee?: { amountPaise?: number };
         partnerCommission?: { amountPaise?: number };
+        partnerEntitlementPaise?: number;
       };
     };
     const amounts = [
@@ -1054,7 +1073,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       snapshot.financial?.partnerCommission?.amountPaise,
     ];
     if (
-      snapshot.schemaVersion !== 2 ||
+      (snapshot.schemaVersion !== 2 && snapshot.schemaVersion !== 3) ||
       amounts.some(
         (amount) => !Number.isSafeInteger(amount) || Number(amount) < 0,
       ) ||
@@ -1069,6 +1088,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         discountFunding: string;
         customerPlatformFee: { amountPaise: number };
         partnerCommission: { amountPaise: number };
+        partnerEntitlementPaise?: number;
       };
     };
   }

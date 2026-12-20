@@ -301,6 +301,11 @@ export const AdminApi = {
 
   // Venues
   getVenues: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/venues', { params })),
+  getPlatformFees: (params?: { search?: string; page?: number; limit?: number }) => dataRequest<any>(apiClient.get('/admin/platform-fees/venues', { params })),
+  getPlatformFeeHistory: (venueId: string) => dataRequest<any>(apiClient.get(`/admin/platform-fees/venues/${venueId}/history`)),
+  getPlatformFeePreview: (venueId: string) => dataRequest<any>(apiClient.get(`/admin/platform-fees/venues/${venueId}/preview`)),
+  publishPlatformFee: (venueId: string, payload: { rateBps: number; effectiveFrom?: string; reason: string }) => dataRequest<any>(apiClient.post(`/admin/platform-fees/venues/${venueId}`, payload)),
+  resetPlatformFee: (venueId: string, payload: { mode: 'current' | 'all'; reason: string }) => dataRequest<any>(apiClient.delete(`/admin/platform-fees/venues/${venueId}/current`, { data: payload })),
   getVenueDetails: (id: string) => dataRequest<any>(apiClient.get(`/admin/venues/${id}`)),
   updateVenue: (id: string, payload: any) => dataRequest<any>(apiClient.patch(`/admin/venues/${id}`, payload)),
   updateVenueStatus: (id: string, status: string) => dataRequest<any>(apiClient.patch(`/admin/venues/${id}/status`, { status })),

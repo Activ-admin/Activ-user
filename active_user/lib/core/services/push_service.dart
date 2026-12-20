@@ -69,7 +69,7 @@ class PushService {
 
       await _tokenRefreshSub?.cancel();
       _tokenRefreshSub =
-          FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
+          FirebaseMessaging.instance.onRegistered.listen((newToken) async {
         _token = newToken;
         try {
           await ActivApiClient.instance.registerDevice(
@@ -101,13 +101,7 @@ class PushService {
 
   Future<void> _sync() async {
     try {
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token == null) return;
-      _token = token;
-      await ActivApiClient.instance.registerDevice(
-        platform: Platform.isIOS ? 'ios' : 'android',
-        token: token,
-      );
+      await FirebaseMessaging.instance.register();
     } catch (_) {
       // Backend offline or session expired; token will sync on next app start.
     }

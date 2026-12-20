@@ -21,7 +21,7 @@ class PriceBreakdownCard extends StatelessWidget {
               AppDivider(verticalPadding: 12),
               _buildRow('Slot Price', breakdown.slotPrice),
               const SizedBox(height: 8),
-              _buildRow('Platform Fee', breakdown.serviceFee),
+              _buildRow('Platform Fee (excl. GST)', breakdown.serviceFee),
               const SizedBox(height: 8),
               _buildRow(
                 'You saved',
@@ -45,7 +45,9 @@ class PriceBreakdownCard extends StatelessWidget {
           child: Column(
             children: [
               _buildRow(
-                'GST (${breakdown.gstPercentage.toInt()}%)',
+                breakdown.gstAvailable
+                    ? 'GST on platform fee (${breakdown.gstPercentage.toInt()}%)'
+                    : 'GST on platform fee',
                 breakdown.gstAmount,
                 isHighlight: true,
               ),

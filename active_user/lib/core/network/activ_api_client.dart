@@ -40,6 +40,7 @@ class ActivApiClient {
   final http.Client _client = http.Client();
   final Map<String, Future<Map<String, dynamic>>> _inFlightGetRequests = {};
   final Map<String, _AvailabilityCacheEntry> _availabilityCache = {};
+  final Map<String, int> _availabilityCacheGenerations = {};
   Future<bool>? _refreshFuture;
   Future<Map<String, dynamic>>? _profileFuture;
   Map<String, dynamic>? _profileCache;
@@ -394,10 +395,13 @@ class ActivApiClient {
       return Map<String, dynamic>.from(cached.value);
     }
     try {
+      final generation = _availabilityCacheGenerations[cacheKey] ?? 0;
       final result = _data(
         await _sendCachedGet('/venues/$venueId/availability', query: query),
       );
-      _availabilityCache[cacheKey] = _AvailabilityCacheEntry(result);
+      if ((_availabilityCacheGenerations[cacheKey] ?? 0) == generation) {
+        _availabilityCache[cacheKey] = _AvailabilityCacheEntry(result);
+      }
       return result;
     } on ActivApiException {
       if (_useMockAppData) {
@@ -447,6 +451,41 @@ class ActivApiClient {
       }
       rethrow;
     }
+  }
+
+  Future<Map<String, dynamic>> releaseBookingAttempt(String attemptId) async {
+    if (_useMockAppData) {
+      return {'attemptId': attemptId, 'status': 'RELEASED', 'released': true};
+    }
+    await _ensureAccessTokenForAuthenticatedRequest();
+    return _data(await _send('POST', '/booking-attempts/$attemptId/release'));
+  }
+
+  void invalidateAvailabilityCache({
+    String? venueId,
+    String? date,
+    String? facilityId,
+  }) {
+    if (venueId == null) {
+      _availabilityCache.clear();
+      _availabilityCacheGenerations.updateAll((key, value) => value + 1);
+      return;
+    }
+    final key = _availabilityCacheKey(
+      venueId,
+      date: date,
+      facilityId: facilityId,
+    );
+    _availabilityCache.remove(key);
+    _availabilityCacheGenerations[key] =
+        (_availabilityCacheGenerations[key] ?? 0) + 1;
+    _inFlightGetRequests.remove(
+      buildApiUri(
+        _baseUrl,
+        '/venues/$venueId/availability',
+        query: {'date': ?date, 'facilityId': ?facilityId},
+      ).toString(),
+    );
   }
 
   Future<Map<String, dynamic>> applyCoupon(
@@ -1170,6 +1209,7 @@ class ActivApiClient {
     _profileCache = null;
     _profileFetchedAt = null;
     _availabilityCache.clear();
+    _availabilityCacheGenerations.clear();
     MockActivData.endSession();
   }
 

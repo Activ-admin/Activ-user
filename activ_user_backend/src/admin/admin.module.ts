@@ -20,10 +20,12 @@ import { AdminAuditLogsService } from "./admin-audit-logs.service";
 import { CloudinaryService } from "./cloudinary.service";
 import { AdminFinanceController } from "./admin-finance.controller";
 import { AdminFinanceService } from "./admin-finance.service";
+import { PlatformFeesController } from "./platform-fees.controller";
+import { PlatformFeesService } from "./platform-fees.service";
 
 @Module({
   imports: [AuthModule, NotificationsModule, PaymentsModule],
-  controllers: [AdminController, AdminAuthController, AdminApiController, AdminFinanceController],
+  controllers: [AdminController, AdminAuthController, AdminApiController, AdminFinanceController, PlatformFeesController],
   providers: [
     AdminService,
     AdminAuthService,
@@ -39,6 +41,7 @@ import { AdminFinanceService } from "./admin-finance.service";
     AdminAuditLogsService,
     CloudinaryService,
     AdminFinanceService,
+    PlatformFeesService,
   ],
 })
 export class AdminModule {}

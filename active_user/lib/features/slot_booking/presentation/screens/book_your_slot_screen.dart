@@ -19,6 +19,7 @@ import 'package:activ_user_app/features/slot_booking/presentation/widgets/confir
 import 'package:activ_user_app/shared/widgets/success_bottom_sheet.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 
 class BookYourSlotScreen extends ConsumerStatefulWidget {
   final String? initialActivity;
@@ -76,15 +77,22 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
     final availableCourts = controller.getAvailableCourtsForSelectedTime(
       requiredPricePaise: requiredPricePaise,
     );
+    final validSelection = controller.hasValidSelection(
+      requiredPricePaise: requiredPricePaise,
+    );
+    final selectedResourceCount = validSelection ? state.resourceQuantity : 0;
 
     // Bottom bar time string
     String bottomTimeString = '';
     if (state.selectedStartTime != null) {
-      final end = state.selectedStartTime!.add(
-        Duration(minutes: state.selectedDurationMinutes),
+      final start = toIndiaTime(state.selectedStartTime!);
+      final end = toIndiaTime(
+        state.selectedStartTime!.add(
+          Duration(minutes: state.selectedDurationMinutes),
+        ),
       );
       bottomTimeString =
-          '${DateFormat('h').format(state.selectedStartTime!)} - ${DateFormat('h a').format(end)}';
+          '${DateFormat('h').format(start)} - ${DateFormat('h a').format(end)}';
       final preview = controller.selectedPreviewSubtotalPaise;
       if (!widget.isRescheduling && preview != null) {
         bottomTimeString += ' • Est. ₹${(preview / 100).toStringAsFixed(2)}';
@@ -188,6 +196,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                           setState(() {
                             _selectedVenueType = venueType;
                           });
+                          controller.clearSelection();
                         },
                         turfTypes: const ['6 vs 6 Turf', '8 vs 8 Turf'],
                         selectedTurfType: _selectedTurfType,
@@ -195,6 +204,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                           setState(() {
                             _selectedTurfType = turfType;
                           });
+                          controller.clearSelection();
                         },
                       ),
 
@@ -214,8 +224,14 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
 
                     SlotPeriodTabs(
                       selectedPeriod: _selectedPeriod,
-                      onPeriodSelected: (p) =>
-                          setState(() => _selectedPeriod = p),
+                      onPeriodSelected: (p) {
+                        setState(() => _selectedPeriod = p);
+                        final selected = controller.selectedStartTime;
+                        if (selected != null &&
+                            !controller.selectedStartTimeInPeriod(p)) {
+                          controller.clearSelection();
+                        }
+                      },
                     ),
 
                     const SizedBox(height: 24),
@@ -279,17 +295,19 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
             // Bottom Summary Bar
             AppBottomActionRow(
               title: widget.isRescheduling
-                  ? (state.selectedStartTime != null
+                  ? (validSelection
                         ? 'Slot Selected'
                         : 'Select a Slot')
-                  : '${state.resourceQuantity} ${state.resourceQuantity == 1 ? controller.resourceLabelSingular : controller.resourceLabel} Selected',
+                  : '$selectedResourceCount ${selectedResourceCount == 1 ? controller.resourceLabelSingular : controller.resourceLabel} Selected',
               subtitle: bottomTimeString.isNotEmpty ? bottomTimeString : null,
               actionTitle: _isContinuing ? 'Please wait' : 'Continue',
               onActionTap:
                   !_isContinuing &&
                       (widget.isRescheduling
-                          ? state.selectedStartTime != null
-                          : state.selectedCourtIds.isNotEmpty)
+                          ? validSelection
+                          : controller.hasValidSelection(
+                              requiredPricePaise: requiredPricePaise,
+                            ))
                   ? () async {
                       setState(() => _isContinuing = true);
                       try {
@@ -315,17 +333,21 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                             availableCourts,
                             slotId,
                           );
-                          final end = selectedTime.add(
-                            Duration(minutes: state.selectedDurationMinutes),
+                          final displayStart = toIndiaTime(selectedTime);
+                          final displayEnd = toIndiaTime(
+                            selectedTime.add(
+                              Duration(minutes: state.selectedDurationMinutes),
+                            ),
                           );
                           final neu = RescheduleSummary(
                             venue: controller.venueName ?? 'ACTIV Venue',
-                            date: DateFormat(
+                            date: formatIndiaDate(
+                              selectedTime,
                               'EEEE, dd MMMM yyyy',
-                            ).format(selectedTime),
+                            ),
                             court: courtName,
                             time:
-                                '${DateFormat('h:mm a').format(selectedTime)} - ${DateFormat('h:mm a').format(end)}',
+                                '${DateFormat('h:mm a').format(displayStart)} - ${DateFormat('h:mm a').format(displayEnd)}',
                           );
                           final confirmed =
                               await showConfirmRescheduleBottomSheet(
@@ -335,9 +357,10 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                                     RescheduleSummary(
                                       venue:
                                           controller.venueName ?? 'ACTIV Venue',
-                                      date: DateFormat(
+                                      date: formatIndiaDate(
+                                        selectedTime,
                                         'EEEE, dd MMMM yyyy',
-                                      ).format(selectedTime),
+                                      ),
                                       court: courtName,
                                       time: 'Currently booked slot',
                                     ),

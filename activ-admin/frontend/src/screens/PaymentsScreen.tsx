@@ -154,6 +154,9 @@ function PaymentDetails({ payment: p }: { payment: any }) {
   const facility = b.slot.facility;
   const method = p.method === 'upi' ? 'UPI' : p.method === 'emi' ? 'EMI'
     : p.method === 'netbanking' ? 'Net banking' : label(p.method) || 'Unavailable';
+  const snapshot = b.financialSnapshot || {};
+  const financial = snapshot.financial || {};
+  const gst = snapshot.gst || {};
   return (
     <>
       <header className="booking-detail-header">
@@ -169,6 +172,11 @@ function PaymentDetails({ payment: p }: { payment: any }) {
         ['Customer phone', b.user.phoneE164], ['Venue partner', facility.venue.partnerProfile?.displayName],
         ['Customer email', b.user.email], ['Activity / facility', [facility.activity?.name, facility.name].filter(Boolean).join(' · ')],
         ['Booking status', label(b.status)], ['Session starts', dateTime(b.startsAt)],
+      ]} />
+      <Fields title="Financial breakdown" rows={[
+        ['User Platform Fee (excl. GST)', financial.customerPlatformFee?.amountPaise == null ? 'Unavailable' : money({ amountPaise: financial.customerPlatformFee.amountPaise, currency: p.currency })],
+        ['GST on User Platform Fee', gst.customerPlatformFee?.totalPaise == null ? 'Unavailable' : money({ amountPaise: gst.customerPlatformFee.totalPaise, currency: p.currency })],
+        ['Total customer payment', money(p)],
       ]} />
       {p.allocations.length === 0 && <section className="user-detail-section"><h3>Partner payout</h3><p>No payout allocation recorded for this booking.</p></section>}
       {p.allocations.map((a: any) => <Fields key={a.id} title="Partner payout for this booking" rows={[

@@ -41,6 +41,7 @@ export class AdminPaymentsService {
         },
         booking: {
           select: {
+            financialSnapshot: true,
             id: true,
             publicCode: true,
             status: true,

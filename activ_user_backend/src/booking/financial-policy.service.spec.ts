@@ -1,85 +1,270 @@
 import { FinancialPolicyScope, FinancialPolicyType } from "@prisma/client";
-import { buildFinancialQuote, FinancialPolicyService, roundBpsPaise } from "./financial-policy.service";
+import {
+  buildFinancialQuote,
+  FinancialPolicyService,
+  roundBpsPaise,
+} from "./financial-policy.service";
 
-const policy = (type: FinancialPolicyType, rateBps: number) => ({
+const policy = (
+  type: FinancialPolicyType,
+  rateBps: number,
+  scope: FinancialPolicyScope = FinancialPolicyScope.GLOBAL,
+  target: Record<string, string | null> = {},
+) => ({
   id: `${type}-${rateBps}`,
   policyType: type,
-  scope: FinancialPolicyScope.GLOBAL,
+  scope,
   rateBps,
   version: 1,
   effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+  activityId: target.activityId ?? null,
+  countryCode: target.countryCode ?? null,
+  stateCode: target.stateCode ?? null,
+  cityCode: target.cityCode ?? null,
+  venueId: target.venueId ?? null,
+  partnerId: target.partnerId ?? null,
 });
 
+const scopedPolicy = (
+  type: FinancialPolicyType,
+  scope: FinancialPolicyScope,
+  rateBps: number,
+) =>
+  policy(type, rateBps, scope, {
+    ...(scope === FinancialPolicyScope.ACTIVITY
+      ? { venueId: "venue-id", activityId: "activity-a" }
+      : {}),
+    ...(scope === FinancialPolicyScope.VENUE ? { venueId: "venue-id" } : {}),
+    ...(scope === FinancialPolicyScope.PARTNER
+      ? { partnerId: "partner-id" }
+      : {}),
+    ...(scope === FinancialPolicyScope.CITY
+      ? { countryCode: "in", stateCode: "rj", cityCode: "jaipur" }
+      : {}),
+  });
+
+const policyForTarget = (
+  type: FinancialPolicyType,
+  target: Record<string, string>,
+  rateBps: number,
+) => policy(type, rateBps, target.scope as FinancialPolicyScope, target);
+
 describe("financial policy inheritance", () => {
-  it("resolves venue before city before global, including a zero venue rate", async () => {
-    const findFirst = jest.fn(({ where }: any) => {
-      if (where.policyType === FinancialPolicyType.PARTNER_COMMISSION && where.scope === FinancialPolicyScope.VENUE)
-        return Promise.resolve(policy(FinancialPolicyType.PARTNER_COMMISSION, 0));
-      if (where.policyType === FinancialPolicyType.CUSTOMER_PLATFORM_FEE && where.scope === FinancialPolicyScope.CITY)
-        return Promise.resolve({ ...policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 250), scope: FinancialPolicyScope.CITY });
-      return Promise.resolve(null);
+  it.each([
+    [FinancialPolicyScope.VENUE, undefined, 0],
+    [FinancialPolicyScope.PARTNER, "true", 500],
+    [FinancialPolicyScope.CITY, undefined, 1_000],
+    [FinancialPolicyScope.GLOBAL, undefined, 2_000],
+  ] as const)(
+    "resolves the configured %s scope",
+    async (scope, flag, rateBps) => {
+      const findMany = jest.fn(({ where }: any) =>
+        Promise.resolve(
+          where.AND[1].OR.filter((target: any) => target.scope === scope).map(
+            () =>
+              scopedPolicy(
+                FinancialPolicyType.PARTNER_COMMISSION,
+                scope,
+                rateBps,
+              ),
+          ),
+        ),
+      );
+      const service = new FinancialPolicyService({
+        get: jest.fn().mockReturnValue(flag),
+      } as any);
+      const result = await service.resolveForVenue(
+        { financialPolicyRevision: { findMany } } as any,
+        "venue-id",
+        "partner-id",
+        { countryCode: "IN", stateCode: "RJ", cityCode: "Jaipur" },
+      );
+      expect(result.partnerCommission).toMatchObject({ scope, rateBps });
+    },
+  );
+
+  it("applies venue, partner, city, global precedence and keeps venue 0% authoritative", async () => {
+    const rates = new Map([
+      [FinancialPolicyScope.VENUE, 0],
+      [FinancialPolicyScope.PARTNER, 1_500],
+      [FinancialPolicyScope.CITY, 1_000],
+      [FinancialPolicyScope.GLOBAL, 2_000],
+    ]);
+    const findMany = jest.fn(({ where }: any) =>
+      Promise.resolve(
+        where.AND[1].OR.filter((target: any) => rates.has(target.scope)).map(
+          (target: any) =>
+            scopedPolicy(
+              FinancialPolicyType.PARTNER_COMMISSION,
+              target.scope,
+              rates.get(target.scope)!,
+            ),
+        ),
+      ),
+    );
+    const result = await new FinancialPolicyService({
+      get: jest.fn().mockReturnValue("true"),
+    } as any).resolveForVenue(
+      { financialPolicyRevision: { findMany } } as any,
+      "venue-id",
+      "partner-id",
+      { countryCode: "IN", stateCode: "RJ", cityCode: "Jaipur" },
+    );
+    expect(result.partnerCommission).toMatchObject({
+      scope: FinancialPolicyScope.VENUE,
+      rateBps: 0,
     });
+  });
+
+  it("resolves venue before city before global, including a zero venue rate", async () => {
+    const findMany = jest.fn(({ where }: any) =>
+      Promise.resolve(
+        where.AND[1].OR.filter(
+          (target: any) =>
+            (where.AND[0].policyType ===
+              FinancialPolicyType.PARTNER_COMMISSION &&
+              target.scope === FinancialPolicyScope.VENUE) ||
+            (where.AND[0].policyType ===
+              FinancialPolicyType.CUSTOMER_PLATFORM_FEE &&
+              target.scope === FinancialPolicyScope.CITY),
+        ).map((target: any) =>
+          policyForTarget(
+            where.AND[0].policyType,
+            target,
+            where.AND[0].policyType === FinancialPolicyType.PARTNER_COMMISSION
+              ? 0
+              : 250,
+          ),
+        ),
+      ),
+    );
     const result = await new FinancialPolicyService().resolveForVenue(
-      { financialPolicyRevision: { findFirst } } as any,
+      { financialPolicyRevision: { findMany } } as any,
       "venue-id",
       "partner-id",
       { countryCode: "IN", stateCode: "Madhya Pradesh", cityCode: " Indore " },
     );
     expect(result.partnerCommission.rateBps).toBe(0);
     expect(result.customerPlatformFee.scope).toBe(FinancialPolicyScope.CITY);
-    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        countryCode: "in",
-        stateCode: "madhya pradesh",
-        cityCode: "indore",
-        cancelledAt: null,
-      }),
-    }));
-    expect(findFirst).not.toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ policyType: FinancialPolicyType.PARTNER_COMMISSION, scope: FinancialPolicyScope.PARTNER }),
-    }));
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany.mock.calls[0][0].where.AND[0]).toMatchObject({
+      cancelledAt: null,
+    });
+    expect(findMany.mock.calls[0][0].where.AND[1].OR).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          countryCode: "in",
+          stateCode: "madhya pradesh",
+          cityCode: "indore",
+        }),
+      ]),
+    );
+    expect(findMany.mock.calls[0][0].where.AND[1].OR).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          policyType: FinancialPolicyType.PARTNER_COMMISSION,
+          scope: FinancialPolicyScope.PARTNER,
+        }),
+      ]),
+    );
   });
 
   it("resolves partner before city and global", async () => {
-    const findFirst = jest.fn(({ where }: any) => Promise.resolve(
-      where.scope === FinancialPolicyScope.PARTNER
-        ? { ...policy(where.policyType, 350), scope: FinancialPolicyScope.PARTNER }
-        : null,
-    ));
+    const findMany = jest.fn(({ where }: any) =>
+      Promise.resolve(
+        where.AND[1].OR.some(
+          (target: any) => target.scope === FinancialPolicyScope.PARTNER,
+        )
+          ? [
+              scopedPolicy(
+                where.AND[0].policyType,
+                FinancialPolicyScope.PARTNER,
+                350,
+              ),
+            ]
+          : [],
+      ),
+    );
     const result = await new FinancialPolicyService({
       get: jest.fn().mockReturnValue("true"),
     } as any).resolveForVenue(
-      { financialPolicyRevision: { findFirst } } as any,
-      "venue-id", "partner-id",
+      { financialPolicyRevision: { findMany } } as any,
+      "venue-id",
+      "partner-id",
       { countryCode: "IN", stateCode: "RJ", cityCode: "Jaipur" },
     );
     expect(result.partnerCommission.scope).toBe(FinancialPolicyScope.PARTNER);
     expect(result.customerPlatformFee.scope).toBe(FinancialPolicyScope.PARTNER);
   });
 
+  it("resolves an approved venue activity before venue, partner, city and global", async () => {
+    const findMany = jest.fn(({ where }: any) =>
+      Promise.resolve(
+        where.AND[0].policyType === FinancialPolicyType.PARTNER_COMMISSION
+          ? [
+              scopedPolicy(
+                FinancialPolicyType.PARTNER_COMMISSION,
+                FinancialPolicyScope.ACTIVITY,
+                0,
+              ),
+            ]
+          : [
+              scopedPolicy(
+                FinancialPolicyType.CUSTOMER_PLATFORM_FEE,
+                FinancialPolicyScope.GLOBAL,
+                200,
+              ),
+            ],
+      ),
+    );
+    const result = await new FinancialPolicyService({
+      get: jest.fn().mockReturnValue("true"),
+    } as any).resolveForVenue(
+      {
+        financialPolicyRevision: { findMany },
+        venueActivity: {
+          findFirst: jest.fn().mockResolvedValue({ activityId: "activity-a" }),
+        },
+      } as any,
+      "venue-id",
+      "partner-id",
+      { countryCode: "IN", stateCode: "RJ", cityCode: "Jaipur" },
+      "activity-a",
+    );
+    expect(result.partnerCommission).toMatchObject({
+      scope: FinancialPolicyScope.ACTIVITY,
+      rateBps: 0,
+      activityId: "activity-a",
+    });
+    expect(result.customerPlatformFee).toMatchObject({
+      scope: FinancialPolicyScope.GLOBAL,
+      rateBps: 200,
+    });
+  });
+
   it.each([undefined, "", "false"])(
     "fails closed when partner scope approval is %p",
     async (configured) => {
-      const findFirst = jest.fn(({ where }: any) =>
-        Promise.resolve(
-          where.scope === FinancialPolicyScope.GLOBAL
-            ? policy(where.policyType, 200)
-            : null,
-        ),
+      const findMany = jest.fn(({ where }: any) =>
+        Promise.resolve([
+          scopedPolicy(where.policyType, FinancialPolicyScope.GLOBAL, 200),
+        ]),
       );
       const service = new FinancialPolicyService({
         get: jest.fn().mockReturnValue(configured),
       } as any);
       await service.resolveForVenue(
-        { financialPolicyRevision: { findFirst } } as any,
+        { financialPolicyRevision: { findMany } } as any,
         "venue-id",
         "partner-id",
         null,
       );
-      expect(findFirst).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ scope: FinancialPolicyScope.PARTNER }),
-        }),
+      expect(
+        findMany.mock.calls.flatMap(([args]: any[]) => args.where.AND[1].OR),
+      ).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ scope: FinancialPolicyScope.PARTNER }),
+        ]),
       );
     },
   );
@@ -97,6 +282,84 @@ describe("financial policy inheritance", () => {
 });
 
 describe("financial quote arithmetic", () => {
+  it.each([
+    [2_000, 200, 102_000, 80_000, 22_000],
+    [2_000, 500, 105_000, 80_000, 25_000],
+    [1_000, 500, 105_000, 90_000, 15_000],
+    [0, 500, 105_000, 100_000, 5_000],
+    [2_000, 0, 100_000, 80_000, 20_000],
+    [0, 0, 100_000, 100_000, 0],
+  ] as const)(
+    "keeps the six independent ₹1,000 scenarios exact: %s/%s bps",
+    (commissionBps, feeBps, customerPays, entitlement, grossRevenue) => {
+      const quote = buildFinancialQuote(
+        100_000n,
+        0n,
+        policy(FinancialPolicyType.PARTNER_COMMISSION, commissionBps),
+        policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, feeBps),
+      );
+      expect(quote.total).toBe(customerPays);
+      expect(
+        quote.financial.partnerNetBasePaise -
+          quote.financial.partnerCommission.amountPaise,
+      ).toBe(entitlement);
+      expect(
+        quote.financial.partnerCommission.amountPaise +
+          quote.financial.customerPlatformFee.amountPaise,
+      ).toBe(grossRevenue);
+    },
+  );
+
+  it.each([
+    [2_000, 200, 102_000, 80_000],
+    [2_000, 500, 105_000, 80_000],
+    [1_000, 500, 105_000, 90_000],
+    [0, 500, 105_000, 100_000],
+    [2_000, 0, 100_000, 80_000],
+    [0, 0, 100_000, 100_000],
+  ] as const)(
+    "keeps commission and platform fee independent: %s/%s bps",
+    (commissionBps, feeBps, total, entitlement) => {
+      const quote = buildFinancialQuote(
+        100_000n,
+        0n,
+        policy(FinancialPolicyType.PARTNER_COMMISSION, commissionBps),
+        policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, feeBps),
+      );
+      expect(quote.total).toBe(total);
+      expect(
+        quote.financial.partnerNetBasePaise -
+          quote.financial.partnerCommission.amountPaise,
+      ).toBe(entitlement);
+      expect(quote.financial.customerPlatformFee.amountPaise).toBe(
+        feeBps === 200 ? 2_000 : feeBps === 500 ? 5_000 : 0,
+      );
+    },
+  );
+
+  it.each([
+    [0, 0, 100_000],
+    [500, 5_000, 95_000],
+    [1_000, 10_000, 90_000],
+    [2_000, 20_000, 80_000],
+  ] as const)(
+    "calculates the ₹1,000 entitlement for %s bps",
+    (rateBps, commission, entitlement) => {
+      const quote = buildFinancialQuote(
+        100_000n,
+        0n,
+        policy(FinancialPolicyType.PARTNER_COMMISSION, rateBps),
+        policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 0),
+      );
+      expect(quote.financial.partnerCommission.amountPaise).toBe(commission);
+      expect(
+        quote.financial.partnerNetBasePaise -
+          quote.financial.partnerCommission.amountPaise,
+      ).toBe(entitlement);
+      expect(quote.total).toBe(100_000);
+    },
+  );
+
   it("rounds half up using integer paise", () => {
     expect(roundBpsPaise(25n, 200)).toBe(1n);
     expect(roundBpsPaise(24n, 200)).toBe(0n);
@@ -132,7 +395,15 @@ describe("financial quote arithmetic", () => {
     ["SHARED", 4_000, 10_000, 600, 400, 9_600, 480],
   ] as const)(
     "records balanced %s coupon funding and commissions only the partner-funded base",
-    (funding, partnerBps, slot, platformDiscount, partnerDiscount, partnerBase, commission) => {
+    (
+      funding,
+      partnerBps,
+      slot,
+      platformDiscount,
+      partnerDiscount,
+      partnerBase,
+      commission,
+    ) => {
       const quote = buildFinancialQuote(
         BigInt(slot),
         1_000n,

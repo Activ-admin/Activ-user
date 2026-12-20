@@ -140,6 +140,15 @@ export class BookingController {
     return this.booking.getAttempt(user.id, attemptId);
   }
 
+  @Post("booking-attempts/:attemptId/release")
+  @UseGuards(JwtAuthGuard)
+  releaseAttempt(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("attemptId") attemptId: string,
+  ) {
+    return this.booking.releaseAttempt(user.id, attemptId);
+  }
+
   @Get("coupons")
   @UseGuards(JwtAuthGuard)
   getCoupons(

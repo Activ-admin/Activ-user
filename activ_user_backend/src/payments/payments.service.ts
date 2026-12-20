@@ -113,6 +113,7 @@ export class PaymentsService {
 
       const result = await timePerfStage("payment.transaction", () =>
         this.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM booking_attempts WHERE id = ${attemptId}::uuid FOR UPDATE`;
           const attempt = await timePerfStage("payment.bookingDb", () =>
             tx.bookingAttempt.findFirst({
               where: {
@@ -1360,7 +1361,7 @@ export class PaymentsService {
       !Number.isSafeInteger(value.total) ||
       value.total <= 0 ||
       !("schemaVersion" in value) ||
-      value.schemaVersion !== 2 ||
+      (value.schemaVersion !== 2 && value.schemaVersion !== 3) ||
       !("financial" in value) ||
       !value.financial ||
       typeof value.financial !== "object"

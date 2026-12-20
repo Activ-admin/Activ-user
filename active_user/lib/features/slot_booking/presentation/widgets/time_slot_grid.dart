@@ -5,6 +5,7 @@ import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/features/slot_booking/presentation/controllers/book_slot_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:activ_user_app/shared/widgets/app_gradient_container.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 
 class TimeSlotGrid extends ConsumerWidget {
   final List<DateTime> availableSlots;
@@ -48,12 +49,15 @@ class TimeSlotGrid extends ConsumerWidget {
       itemCount: allSlots.length,
       itemBuilder: (context, index) {
         final slot = allSlots[index];
-        final slotEnd = slot.add(Duration(minutes: durationMinutes));
+        final displaySlot = toIndiaTime(slot);
+        final slotEnd = toIndiaTime(
+          slot.add(Duration(minutes: durationMinutes)),
+        );
 
         final isAvailable = availableSlots.contains(slot);
         final isSelected = selectedSlot == slot;
         final timeString =
-            '${DateFormat('h').format(slot)} - ${DateFormat('h a').format(slotEnd)}';
+            '${DateFormat('h').format(displaySlot)} - ${DateFormat('h a').format(slotEnd)}';
 
         // Fetch real court availability for this slot
         final controller = ref.read(bookSlotControllerProvider.notifier);

@@ -51,6 +51,7 @@ export class AdminBookingsService {
         skip: (page - 1) * limit,
         take: limit,
         select: {
+        financialSnapshot: true,
           id: true,
           publicCode: true,
           status: true,
@@ -87,6 +88,7 @@ export class AdminBookingsService {
       this.prisma.booking.findUnique({
         where: { id: bookingId },
         select: {
+          financialSnapshot: true,
           id: true,
           publicCode: true,
           status: true,
@@ -252,6 +254,7 @@ export class AdminBookingsService {
     return {
       ...booking,
       totalPaise: booking.totalPaise.toString(),
+      financialSnapshot: booking.financialSnapshot,
       subtotalPaise: booking.subtotalPaise.toString(),
       discountPaise: booking.discountPaise.toString(),
       slot: {

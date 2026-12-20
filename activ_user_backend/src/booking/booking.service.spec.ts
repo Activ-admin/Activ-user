@@ -1,6 +1,68 @@
 import { BookingService } from "./booking.service";
 
 describe("BookingService", () => {
+  it("releases only an owned unpaid held attempt and keeps the audit row", async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      bookingAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt",
+          slotId: "slot",
+          status: "HELD",
+          expiresAt: new Date(Date.now() + 60_000),
+          booking: null,
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+
+    const result = await new BookingService(prisma as never).releaseAttempt(
+      "user",
+      "attempt",
+    );
+
+    expect(result).toEqual({
+      attemptId: "attempt",
+      status: "RELEASED",
+      released: true,
+    });
+    expect(tx.bookingAttempt.update).toHaveBeenCalledWith({
+      where: { id: "attempt" },
+      data: { status: "RELEASED" },
+    });
+  });
+
+  it("protects an attempt once payment processing has started", async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      bookingAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt",
+          slotId: "slot",
+          status: "PAYMENT_PROCESSING",
+          expiresAt: new Date(Date.now() + 60_000),
+          booking: { id: "booking", payments: [{ id: "payment" }] },
+        }),
+        update: jest.fn(),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+
+    await expect(
+      new BookingService(prisma as never).releaseAttempt("user", "attempt"),
+    ).rejects.toThrow("already being processed");
+    expect(tx.bookingAttempt.update).not.toHaveBeenCalled();
+  });
+
   it("queries availability only for a published live venue", async () => {
     const prisma = {
       slot: { findMany: jest.fn().mockResolvedValue([]) },
@@ -246,6 +308,7 @@ describe("BookingService", () => {
           bookedQuantity: 0,
           facility: {
             id: "facility",
+            activityId: "activity",
             venueId: "venue",
             onboardingData: { numberOfCourt: 1 },
             partnerServices: [{ id: "service" }],
@@ -285,7 +348,7 @@ describe("BookingService", () => {
       countryCode: "IN",
       stateCode: "Venue State",
       cityCode: "venue-city-code",
-    });
+    }, "activity");
     expect(tx.bookingAttempt.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

@@ -5,6 +5,7 @@ class PriceBreakdownUiModel {
   final double gstPercentage;
   final double gstAmount;
   final double totalAmount;
+  final bool gstAvailable;
 
   const PriceBreakdownUiModel({
     required this.slotPrice,
@@ -13,6 +14,7 @@ class PriceBreakdownUiModel {
     required this.gstPercentage,
     required this.gstAmount,
     required this.totalAmount,
+    required this.gstAvailable,
   });
 
   double get subtotal => slotPrice + serviceFee - discount.abs();

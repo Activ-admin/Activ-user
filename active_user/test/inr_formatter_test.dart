@@ -9,12 +9,18 @@ void main() {
     expect(formatInr(199.99), '₹199.99');
   });
 
-  test('coupon copy preserves paise', () {
+  test('coupon copy preserves discount and minimum-booking paise', () {
     final coupon = CouponUiModel(
       id: 'coupon', code: 'SAVE', description: '', minOrderValue: 0,
       discountAmount: 19.99, expiryDate: DateTime(2030),
     );
     expect(coupon.title, 'Get Flat ₹19.99 OFF');
-    expect(coupon.subtitle, 'Save ₹19.99 with this code');
+    expect(coupon.subtitle, 'No minimum booking amount');
+
+    final minimumBookingCoupon = CouponUiModel(
+      id: 'minimum', code: 'MIN', description: '10% off', minOrderValue: 199.99,
+      discountAmount: 0, expiryDate: DateTime(2030),
+    );
+    expect(minimumBookingCoupon.subtitle, 'Minimum booking ₹199.99 before fees');
   });
 }
