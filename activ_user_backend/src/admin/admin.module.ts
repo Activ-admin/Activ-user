@@ -23,6 +23,7 @@ import { AdminFinanceService } from "./admin-finance.service";
 import { PlatformFeesController } from "./platform-fees.controller";
 import { PlatformFeesService } from "./platform-fees.service";
 import { BookingModule } from "../booking/booking.module";
+import { FinancialReportingService } from "../financial-worker/financial-reporting.service";
 
 @Module({
   imports: [AuthModule, NotificationsModule, PaymentsModule, BookingModule],
@@ -42,6 +43,7 @@ import { BookingModule } from "../booking/booking.module";
     AdminAuditLogsService,
     CloudinaryService,
     AdminFinanceService,
+    FinancialReportingService,
     PlatformFeesService,
   ],
 })

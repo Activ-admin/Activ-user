@@ -369,7 +369,7 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
       Array<{ id: string; event_type: string }>
     >`
       SELECT id, event_type FROM financial_journal_entries
-      WHERE source_event_key = ${`cancellation-adjustment:${capture.bookingId}`}
+      WHERE source_event_key LIKE ${`cancellation-adjustment:${capture.bookingId}:%`}
     `;
     expect(journals).toEqual([
       expect.objectContaining({ event_type: "CANCELLATION_ADJUSTMENT" }),
@@ -393,7 +393,7 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
     expect(
       await prisma.financialJournalEntry.count({
         where: {
-          sourceEventKey: `cancellation-adjustment:${capture.bookingId}`,
+          sourceEventKey: { startsWith: `cancellation-adjustment:${capture.bookingId}:` },
         },
       }),
     ).toBe(1);

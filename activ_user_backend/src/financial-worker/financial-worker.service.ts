@@ -34,6 +34,8 @@ type Event = {
   claim_token: string;
 };
 
+type JournalWriteResult = { complete: boolean; pendingReason?: string };
+
 type PaymentEvidence = {
   payment_id: string;
   booking_id: string;
@@ -274,15 +276,24 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
               AND claim_token = ${event.claim_token}::uuid AND status = 'PROCESSING'
               AND lease_expires_at > now() FOR UPDATE`;
           if (!owned[0]) return;
-          const exists = await tx.$queryRaw<Array<{ exists: boolean }>>`
+          const exists = (await tx.$queryRaw<Array<{ exists: boolean }>>`
             SELECT EXISTS(SELECT 1 FROM financial_journal_entries
               WHERE source_event_key = ${event.source_event_key}) AS exists
-          `;
-          if (!exists[0]?.exists) await this.writeJournal(tx, event);
-          await tx.$executeRaw`UPDATE financial_events SET status = 'PROCESSED',
-            processed_at = now(), lease_expires_at = NULL, claim_token = NULL,
-            last_error = NULL WHERE id = ${event.id}::uuid
-              AND claim_token = ${event.claim_token}::uuid`;
+          `)[0]?.exists ?? false;
+          const result = exists
+            ? { complete: true }
+            : await this.writeJournal(tx, event);
+          if (result.complete)
+            await tx.$executeRaw`UPDATE financial_events SET status = 'PROCESSED',
+              processed_at = now(), lease_expires_at = NULL, claim_token = NULL,
+              last_error = NULL WHERE id = ${event.id}::uuid
+                AND claim_token = ${event.claim_token}::uuid`;
+          else
+            await tx.$executeRaw`UPDATE financial_events SET status = 'PENDING',
+              processed_at = NULL, lease_expires_at = NULL, claim_token = NULL,
+              last_error = ${result.pendingReason ?? "Financial accounting components remain pending"},
+              next_attempt_at = now() + interval '60 seconds'
+              WHERE id = ${event.id}::uuid AND claim_token = ${event.claim_token}::uuid`;
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -299,11 +310,11 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   private async writeJournal(
     tx: Prisma.TransactionClient,
     event: Event,
-  ): Promise<void> {
+  ): Promise<JournalWriteResult> {
     if (event.event_type === "PAYMENT_CAPTURED")
-      return this.writeCaptureJournal(tx, event);
+      return this.writeCaptureJournal(tx, event).then(() => ({ complete: true }));
     if (event.event_type === "REFUND_PROCESSED")
-      return this.writeRefundJournal(tx, event);
+      return this.writeRefundJournal(tx, event).then(() => ({ complete: true }));
     if (event.event_type === "CANCELLATION_ADJUSTMENT")
       return this.writeCancellationAdjustmentJournal(tx, event);
     throw new Error(`Unsupported financial event ${event.event_type}`);
@@ -312,7 +323,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   private async writeCancellationAdjustmentJournal(
     tx: Prisma.TransactionClient,
     event: Event,
-  ): Promise<void> {
+  ): Promise<JournalWriteResult> {
     const bookingId = event.booking_id;
     const paymentId = event.payment_id;
     if (!bookingId || !paymentId)
@@ -329,7 +340,10 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         "CANCELLATION_ACCOUNTING_PENDING_APPROVAL",
         "Cancellation accounting is disabled until statutory approval",
       );
-      return;
+      return {
+        complete: false,
+        pendingReason: "Cancellation accounting approval is pending",
+      };
     }
 
     const rows = await tx.$queryRaw<
@@ -370,33 +384,16 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       snapshot.financial.platformFundedDiscountPaise ?? 0,
     );
 
-    if (
-      commissionGst > 0n &&
-      !this.booleanConfig("CANCELLATION_GST_REVERSAL_ENABLED", false)
-    ) {
-      await this.recordCancellationAccountingException(
-        tx,
-        bookingId,
-        "CANCELLATION_GST_PENDING_APPROVAL",
-        "Commission GST reversal requires statutory approval",
-      );
-      return;
-    }
-    if (
-      platformFunding > 0n &&
-      !this.booleanConfig(
-        "CANCELLATION_PLATFORM_SUBSIDY_REVERSAL_ENABLED",
-        false,
-      )
-    ) {
-      await this.recordCancellationAccountingException(
-        tx,
-        bookingId,
-        "CANCELLATION_PLATFORM_SUBSIDY_PENDING_APPROVAL",
-        "Platform subsidy reversal mapping requires finance approval",
-      );
-      return;
-    }
+    const settlementState = await tx.$queryRaw<Array<{ allocations: bigint; payouts: bigint }>>`
+      SELECT
+        (SELECT count(*) FROM settlement_allocations WHERE booking_id = ${bookingId}::uuid) allocations,
+        (SELECT count(*) FROM payout_attempts pa
+          JOIN settlement_batches sb ON sb.id = pa.batch_id
+          JOIN settlement_allocations sa ON sa.batch_id = sb.id
+          WHERE sa.booking_id = ${bookingId}::uuid) payouts
+    `;
+    if ((settlementState[0]?.allocations ?? 0n) > 0n || (settlementState[0]?.payouts ?? 0n) > 0n)
+      throw new Error("Cancellation adjustment blocked by existing settlement or payout links");
 
     const capturePostings = await tx.$queryRaw<
       Array<{ account: string; amount_paise: bigint }>
@@ -421,46 +418,101 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         throw new Error(`Original capture posting mismatch for ${account}`);
     }
 
-    const postings: Posting[] = [];
+    const partnerPostings: Posting[] = [];
     if (entitlement > 0n)
-      postings.push(
+      partnerPostings.push(
         { account: "PARTNER_GROSS", amount: -entitlement },
         { account: "PARTNER_ENTITLEMENT", amount: entitlement },
       );
     if (commission > 0n)
-      postings.push(
+      partnerPostings.push(
         { account: "PARTNER_GROSS", amount: -commission },
         { account: "PARTNER_COMMISSION", amount: commission },
       );
-    if (commissionGst > 0n)
-      postings.push(
-        { account: "PARTNER_GROSS", amount: commissionGst },
-        { account: "GST_ON_PARTNER_COMMISSION", amount: -commissionGst },
-      );
-    if (platformFunding > 0n)
-      postings.push(
-        { account: "PLATFORM_DISCOUNT_FUNDING", amount: -platformFunding },
-        { account: "RECOVERY_ADJUSTMENT", amount: platformFunding },
-      );
+    const writeComponent = async (
+      component: string,
+      componentPostings: Posting[],
+      taxTreatment: string,
+    ): Promise<boolean> => {
+      if (componentPostings.length === 0) return true;
+      const source = `${event.source_event_key}:${component}`;
+      const existing = await tx.$queryRaw<Array<{ exists: boolean }>>`
+        SELECT EXISTS(SELECT 1 FROM financial_journal_entries
+          WHERE source_event_key = ${source}) AS exists`;
+      if (existing[0]?.exists) return true;
+      const entryId = randomUUID();
+      await tx.$executeRaw`
+        INSERT INTO financial_journal_entries
+          (id, source_event_key, event_type, booking_id, payment_id, venue_id,
+           partner_id, currency, occurred_at, capture_at, discount_funding,
+           tax_treatment, payout_eligible, exception_reason, policy_snapshot)
+        VALUES (${entryId}::uuid, ${source}, 'CANCELLATION_ADJUSTMENT',
+          ${bookingId}::uuid, ${paymentId}::uuid, ${row.venue_id}::uuid,
+          ${row.partner_id}::uuid, ${row.currency}, ${event.occurred_at}, NULL,
+          ${snapshot.financial.discountFunding}, ${taxTreatment}, false, NULL,
+          ${JSON.stringify({
+            sourceCaptureJournalId: row.capture_entry_id,
+            cancellationAccountingVersion: "v2",
+            component,
+            frozen: true,
+          })}::jsonb)
+      `;
+      await this.insertPostings(tx, entryId, row.currency, componentPostings);
+      return true;
+    };
 
-    const entryId = randomUUID();
-    await tx.$executeRaw`
-      INSERT INTO financial_journal_entries
-        (id, source_event_key, event_type, booking_id, payment_id, venue_id,
-         partner_id, currency, occurred_at, capture_at, discount_funding,
-         tax_treatment, payout_eligible, exception_reason, policy_snapshot)
-      VALUES (${entryId}::uuid, ${event.source_event_key}, 'CANCELLATION_ADJUSTMENT',
-        ${bookingId}::uuid, ${paymentId}::uuid, ${row.venue_id}::uuid,
-        ${row.partner_id}::uuid, ${row.currency}, ${event.occurred_at}, NULL,
-        ${snapshot.financial.discountFunding},
-        ${commissionGst > 0n ? "GST_REVERSAL_APPROVED" : "NOT_APPLICABLE"},
-        false, NULL, ${JSON.stringify({
-          sourceCaptureJournalId: row.capture_entry_id,
-          cancellationAccountingVersion: "v1",
-          frozen: true,
-        })}::jsonb)
-    `;
-    await this.insertPostings(tx, entryId, row.currency, postings);
+    const partnerComponent = await writeComponent(
+      "partner-reversal",
+      partnerPostings,
+      "CANCELLATION_PARTNER_REVERSAL",
+    );
+    let gstComponent = commissionGst === 0n;
+    if (commissionGst > 0n && this.booleanConfig("CANCELLATION_GST_REVERSAL_ENABLED", false))
+      gstComponent = await writeComponent(
+        "commission-gst-reversal",
+        [
+          { account: "PARTNER_GROSS", amount: commissionGst },
+          { account: "GST_ON_PARTNER_COMMISSION", amount: -commissionGst },
+        ],
+        "GST_REVERSAL",
+      );
+    else if (commissionGst > 0n) {
+      await this.recordCancellationAccountingException(
+        tx,
+        bookingId,
+        "CANCELLATION_GST_PENDING_APPROVAL",
+        "Commission GST reversal requires statutory approval",
+      );
+      gstComponent = false;
+    }
+
+    let subsidyComponent = platformFunding === 0n;
+    if (platformFunding > 0n && this.booleanConfig("CANCELLATION_PLATFORM_SUBSIDY_REVERSAL_ENABLED", false))
+      subsidyComponent = await writeComponent(
+        "platform-subsidy-reversal",
+        [
+          { account: "PLATFORM_DISCOUNT_FUNDING", amount: -platformFunding },
+          { account: "RECOVERY_ADJUSTMENT", amount: platformFunding },
+        ],
+        "PLATFORM_SUBSIDY_REVERSAL",
+      );
+    else if (platformFunding > 0n) {
+      await this.recordCancellationAccountingException(
+        tx,
+        bookingId,
+        "CANCELLATION_PLATFORM_SUBSIDY_PENDING_APPROVAL",
+        "Platform subsidy reversal mapping requires finance approval",
+      );
+      subsidyComponent = false;
+    }
+    return {
+      complete: partnerComponent && gstComponent && subsidyComponent,
+      pendingReason: !gstComponent
+        ? "Commission GST reversal requires statutory approval"
+        : !subsidyComponent
+          ? "Platform subsidy reversal requires finance approval"
+          : undefined,
+    };
   }
 
   private async recordCancellationAccountingException(
@@ -542,7 +594,10 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
       VALUES (${entryId}::uuid, ${event.source_event_key}, 'PAYMENT_CAPTURED',
         ${row.booking_id}::uuid, ${row.payment_id}::uuid, ${row.venue_id}::uuid,
         ${row.partner_id}::uuid, ${row.currency ?? "INR"}, ${event.occurred_at},
-        ${row.captured_at}, ${snapshot.financial.discountFunding}, 'NOT_APPLICABLE',
+        ${row.captured_at}, ${snapshot.financial.discountFunding},
+        ${snapshot.schemaVersion === 3 && snapshot.gst?.enabled === true
+          ? "GST_APPLIED"
+          : "NOT_APPLICABLE"},
         ${eligible}, ${eligible ? null : "Unresolved discount funding or negative entitlement"},
         ${JSON.stringify(row.financial_snapshot)}::jsonb)
     `;

@@ -67,6 +67,31 @@ export function fixedGstConfigFromEnvironment(): GstConfig {
   if (jurisdiction !== "INTRA_STATE" && jurisdiction !== "INTER_STATE" && jurisdiction !== "UTGST")
     throw new Error("GST_TAX_JURISDICTION is required when fixed GST is enabled");
   const recipient = process.env.GST_RECIPIENT_CLASSIFICATION;
+  const nodeEnv = process.env.NODE_ENV;
+  const appEnv = process.env.APP_ENV;
+  const demoPayment = process.env.DEMO_PAYMENT;
+  if (nodeEnv === "production" && appEnv === "test")
+    throw new Error("NODE_ENV=production and APP_ENV=test is contradictory");
+  const isolatedTest =
+    nodeEnv === "test" || (nodeEnv !== "production" && appEnv === "test");
+  if (!isolatedTest && nodeEnv !== "production" && demoPayment !== "true" && demoPayment !== "false")
+    throw new Error(
+      "DEMO_PAYMENT must be explicitly true or false when GST is enabled outside isolated TEST workflows",
+    );
+  // DEMO_PAYMENT is the canonical customer-payment mode. RAZORPAYX_MODE only
+  // controls partner payouts and must never weaken this customer GST gate.
+  const liveCustomerPayments = !isolatedTest && demoPayment !== "true";
+  if (
+    liveCustomerPayments &&
+    (!recipient || (recipient !== "B2B" && recipient !== "B2C"))
+  )
+    throw new Error(
+      "GST_RECIPIENT_CLASSIFICATION must be B2B or B2C before live GST processing",
+    );
+  if (liveCustomerPayments && !process.env.GST_SUPPLIER_TAX_PROFILE_VERSION)
+    throw new Error(
+      "GST_SUPPLIER_TAX_PROFILE_VERSION is required before live GST processing",
+    );
   return {
     enabled: true,
     jurisdiction,

@@ -60,12 +60,8 @@ function idsForPhase(phase: RecoveryPhase): readonly string[] {
     : [RECOVERY_CANCELLATION_EVENT_ID];
 }
 
-function isApprovedCancellationConfig(config: RecoveryConfig): boolean {
-  return (
-    config.cancellationAccountingEnabled === "true" &&
-    config.cancellationGstReversalEnabled === "true" &&
-    config.cancellationSubsidyReversalEnabled === "true"
-  );
+function isCancellationAccountingEnabled(config: RecoveryConfig): boolean {
+  return config.cancellationAccountingEnabled === "true";
 }
 
 export function buildRecoveryPlan(
@@ -80,7 +76,7 @@ export function buildRecoveryPlan(
   if (missing.length > 0)
     throw new Error(`Recovery event ID not found: ${missing.join(", ")}`);
 
-  if (phase === "cancellation" && !isApprovedCancellationConfig(config)) {
+  if (phase === "cancellation" && !isCancellationAccountingEnabled(config)) {
     return {
       phase,
       dryRun,
@@ -93,7 +89,7 @@ export function buildRecoveryPlan(
           status: row.status,
           action: "BLOCKED" as const,
           reason:
-            "Cancellation recovery requires explicit approval of accounting, GST reversal and subsidy reversal flags",
+            "Cancellation accounting must be explicitly enabled; statutory GST and subsidy reversals remain independently gated",
           journalExists: row.journal_exists,
           refundCount: row.refund_count.toString(),
           allocationCount: row.allocation_count.toString(),

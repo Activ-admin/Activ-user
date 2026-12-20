@@ -56,7 +56,7 @@ describe("financial event recovery guardrails", () => {
     expect(plan.rows[0].action).toBe("MARK_PROCESSED");
   });
 
-  it("blocks cancellation recovery until all statutory approvals exist", () => {
+  it("blocks cancellation recovery until accounting approval exists", () => {
     const plan = buildRecoveryPlan(
       [
         row(RECOVERY_CANCELLATION_EVENT_ID, {
@@ -68,5 +68,57 @@ describe("financial event recovery guardrails", () => {
       true,
     );
     expect(plan.rows[0].action).toBe("BLOCKED");
+  });
+
+  it("allows accounting recovery while statutory reversal components remain independently gated", () => {
+    const plan = buildRecoveryPlan(
+      [
+        row(RECOVERY_CANCELLATION_EVENT_ID, {
+          event_type: "CANCELLATION_ADJUSTMENT",
+          last_error: "Unsupported financial event CANCELLATION_ADJUSTMENT",
+        }),
+      ],
+      "cancellation",
+      true,
+      { cancellationAccountingEnabled: "true" },
+    );
+    expect(plan.rows[0].action).toBe("REQUEUE");
+  });
+
+  it("still requires an exhausted cancellation event before requeue", () => {
+    expect(() =>
+      buildRecoveryPlan(
+        [
+          row(RECOVERY_CANCELLATION_EVENT_ID, {
+            event_type: "CANCELLATION_ADJUSTMENT",
+            last_error: "Unsupported financial event CANCELLATION_ADJUSTMENT",
+            attempt_count: 9,
+          }),
+        ],
+        "cancellation",
+        true,
+        { cancellationAccountingEnabled: "true" },
+      ),
+    ).toThrow("only 9 attempts");
+  });
+
+  it("keeps cancellation recovery resumable before and after GST approval", () => {
+    const input = [
+      row(RECOVERY_CANCELLATION_EVENT_ID, {
+        event_type: "CANCELLATION_ADJUSTMENT",
+        last_error: "Unsupported financial event CANCELLATION_ADJUSTMENT",
+      }),
+    ];
+    expect(
+      buildRecoveryPlan(input, "cancellation", true, {
+        cancellationAccountingEnabled: "true",
+      }).rows[0].action,
+    ).toBe("REQUEUE");
+    expect(
+      buildRecoveryPlan(input, "cancellation", true, {
+        cancellationAccountingEnabled: "true",
+        cancellationGstReversalEnabled: "true",
+      }).rows[0].action,
+    ).toBe("REQUEUE");
   });
 });
