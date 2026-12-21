@@ -12,7 +12,7 @@ import 'package:activ_user_app/shared/widgets/app_svg.dart';
 
 class ProfileAvatarPicker extends StatefulWidget {
   final double size;
-  final ValueChanged<File?>? onImageChanged;
+  final ValueChanged<String?>? onImageChanged;
 
   const ProfileAvatarPicker({super.key, this.size = 86, this.onImageChanged});
 
@@ -45,7 +45,10 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
 
     final CroppedFile? croppedImage = await ImageCropper().cropImage(
       sourcePath: image.path,
-      compressQuality: 90,
+      maxWidth: 512,
+      maxHeight: 512,
+      compressFormat: ImageCompressFormat.jpg,
+      compressQuality: 85,
       uiSettings: [
         AndroidUiSettings(
           toolbarTitle: 'Crop Photo',
@@ -70,7 +73,6 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
 
     final bytes = await File(croppedImage.path).readAsBytes();
     final base64 = base64Encode(bytes);
-    await SharedPrefService.setProfilePhotoBase64(base64);
 
     if (!mounted) return;
     setState(() {
@@ -78,13 +80,11 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
       _savedBase64 = base64;
     });
 
-    widget.onImageChanged?.call(_selectedImage);
+    widget.onImageChanged?.call(base64);
   }
 
   void _removeImage() {
     Navigator.pop(context);
-
-    SharedPrefService.setProfilePhotoBase64(null);
 
     setState(() {
       _selectedImage = null;
@@ -118,7 +118,7 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
                   title: 'Choose from Gallery',
                   onTap: () => _pickImage(ImageSource.gallery),
                 ),
-                if (_selectedImage != null)
+                if (_selectedImage != null || _savedBase64 != null)
                   _sheetItem(
                     icon: Icons.delete_outline,
                     title: 'Remove Photo',

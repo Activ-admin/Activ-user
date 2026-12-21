@@ -75,8 +75,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               Center(
                 child: ProfileAvatarPicker(
                   size: 96,
-                  onImageChanged: (file) {
-                    _editedPhoto = file == null ? '' : SharedPrefService.profilePhotoBase64;
+                  onImageChanged: (photo) {
+                    _editedPhoto = photo ?? '';
                   },
                 ),
               ),
@@ -132,11 +132,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     return;
                   }
                   try {
-                    await ActivApiClient.instance.updateProfile(
+                    final photo = _editedPhoto ?? SharedPrefService.profilePhotoBase64;
+                    final saved = await ActivApiClient.instance.updateProfile(
                       name: fullName,
                       email: email.isEmpty ? null : email,
-                      profilePhotoBase64: _editedPhoto ?? SharedPrefService.profilePhotoBase64,
+                      profilePhotoBase64: photo,
                     );
+                    if (photo != null) {
+                      final confirmed = saved['profilePhoto']?.toString() ?? '';
+                      if (!saved.containsKey('profilePhoto') || confirmed != photo) {
+                        throw const ActivApiException(
+                          'Photo update was not confirmed. Please try again.', 502,
+                        );
+                      }
+                      await SharedPrefService.setProfilePhotoBase64(confirmed);
+                    }
                     await SharedPrefService.setUserName(fullName);
                     if (email.isNotEmpty) {
                       await SharedPrefService.setUserEmail(email);

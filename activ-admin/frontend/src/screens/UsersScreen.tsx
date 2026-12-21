@@ -451,7 +451,7 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
             ['Phone number', user.phoneE164],
             ['Email', user.email],
             ['ACTIV ID', user.activId ?? formatActivUserId(user.id)],
-            ['Profile image', preview ?? (failed ? 'Image unavailable' : empty)],
+            ['Profile image', preview ?? (failed || details.partial ? 'Image unavailable' : 'No photo uploaded')],
           ]}
         />
       </section>
@@ -465,10 +465,9 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
             ['Admin status', user.isAdmin ? 'Yes' : 'No'],
             ['Joined / created', formatDateTime(user.createdAt)],
             ['Updated', formatDateTime(user.updatedAt)],
-            ['Deletion requested', formatDateTime(user.deletionRequestedAt)],
-            ['Email verified', empty],
-            ['Phone verified', empty],
-            ['Last login', empty],
+            ...(user.deletionRequestedAt
+              ? [['Deletion requested', formatDateTime(user.deletionRequestedAt)] as [string, string]]
+              : []),
           ]}
         />
       </section>
