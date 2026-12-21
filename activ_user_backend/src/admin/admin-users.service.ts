@@ -32,6 +32,7 @@ export class AdminUsersService {
   }
 
   async list(params: {
+    scope?: "customers";
     search?: string;
     status?: UserStatus;
     page?: number;
@@ -41,6 +42,10 @@ export class AdminUsersService {
     const limit = Math.min(100, Math.max(1, params.limit ?? 20));
     const where: Record<string, unknown> = {};
     if (params.status) where.status = params.status;
+    if (params.scope === "customers") {
+      where.isAdmin = false;
+      where.partnerUsers = { none: {} };
+    }
     if (params.search) {
       const s = params.search.trim();
       const searchId = this.parseUserSearchId(s);
@@ -55,7 +60,7 @@ export class AdminUsersService {
     const [items, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
         select: {

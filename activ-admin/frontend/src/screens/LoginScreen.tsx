@@ -31,8 +31,8 @@ export default function LoginScreen() {
     <div className="auth-wrapper">
       <div className="glass-card auth-card">
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
-          <h1 style={{ fontSize: '32px', fontWeight: 800 }}>
-            <span className="brand-accent">Activ</span> Admin
+          <h1>
+            <img className="login-logo" src="/activ-logo.png" alt="ACTIV Admin" />
           </h1>
           <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>Sign in to continue</p>
         </div>

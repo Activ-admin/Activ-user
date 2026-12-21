@@ -9,8 +9,62 @@
 .content-row { justify-content: space-between; padding: 22px; gap: 16px; }
 .content-row + .content-row { border-top: 1px solid var(--card-border); }
 .content-row > div:first-child { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; }
-.content-actions .btn[aria-pressed="true"] { color: var(--primary); border-color: var(--primary); background: rgba(181,255,0,.08); }
-.content-actions.subtypes .btn, .content-row article .btn, article.content-row .btn { padding: 8px 12px; font-size: 14px; }
+.content-row article .btn, article.content-row .btn { padding: 8px 12px; font-size: 14px; }
+.content-sections {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--card-border);
+}
+.app-content :is(.content-sections, .booking-types) button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.app-content :is(.content-sections, .booking-types) button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.app-content .content-sections button:is(:hover, [aria-pressed="true"]) {
+  color: var(--primary);
+}
+.app-content .content-sections button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px var(--primary);
+}
+.booking-types {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: #11140e;
+}
+.app-content .booking-types button { border-radius: 7px; font-size: 14px; }
+.booking-types svg { flex-shrink: 0; }
+.app-content .booking-types button:hover { background: #22271b; color: white; }
+.app-content .booking-types button[aria-pressed="true"] {
+  background: var(--primary);
+  color: #090c05;
+}
+@media (max-width: 1000px) {
+  .booking-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .content-sections { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .app-content :is(.content-sections, .booking-types) button { font-size: 13px; gap: 5px; }
+  .content-row, .content-form { padding: 16px; }
+  .content-row > .btn { width: 100%; }
+}
 .content-form, .content-form label { display: grid; gap: 20px; padding: 22px; }
 .content-form label { padding: 0; gap: 8px; min-width: 0; }
 .content-form textarea { line-height: 1.6; resize: vertical; }

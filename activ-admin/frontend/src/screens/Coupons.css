@@ -135,7 +135,7 @@ dialog.coupon-dialog {
   font-size: 14px;
 }
 .coupon-fields input,
-.coupon-fields select {
+.coupon-fields .admin-dropdown button {
   color-scheme: dark;
   color: white;
   background: #1a1e17;
@@ -145,6 +145,13 @@ dialog.coupon-dialog {
   padding: 11px;
   width: 100%;
   min-width: 0;
+}
+.coupon-fields .admin-dropdown label {
+  color: inherit;
+  margin-bottom: 7px;
+}
+.coupon-funding .admin-dropdown [role="listbox"] {
+  inset: auto 0 calc(100% - 16px) 0;
 }
 .coupon-fields input[name='code'] {
   text-transform: uppercase;

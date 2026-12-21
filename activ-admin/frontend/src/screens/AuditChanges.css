@@ -1,0 +1,23 @@
+.audit-changes { width: 100%; min-width: 0; table-layout: fixed; }
+.audit-changes :is(th, td) {
+  padding: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  vertical-align: top;
+  line-height: 1.5;
+  text-align: left;
+}
+.audit-changes tbody th {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.audit-changes .audit-changed td:last-child {
+  color: var(--primary);
+  background: rgba(181,255,0,.06);
+}
+@media (max-width: 600px) {
+  .audit-changes :is(th, td) { padding: 8px 4px; font-size: 12px; }
+}

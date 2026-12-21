@@ -18,6 +18,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final TextEditingController _mobileController = TextEditingController();
   late final TextEditingController _emailController;
   bool _isSaving = false;
+  String? _editedPhoto;
   String? _error;
 
   @override
@@ -43,7 +44,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         SharedPrefService.setUserEmail(email);
       }
       final photo = profile['profilePhoto']?.toString();
-      if (photo != null && photo.isNotEmpty) {
+      if (_editedPhoto == null && photo != null && photo.isNotEmpty) {
         SharedPrefService.setProfilePhotoBase64(photo);
       }
       _mobileController.text = profile['phoneE164']?.toString() ?? '';
@@ -75,7 +76,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 child: ProfileAvatarPicker(
                   size: 96,
                   onImageChanged: (file) {
-                    // TODO: Handle new profile photo
+                    _editedPhoto = file == null ? '' : SharedPrefService.profilePhotoBase64;
                   },
                 ),
               ),
@@ -134,7 +135,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     await ActivApiClient.instance.updateProfile(
                       name: fullName,
                       email: email.isEmpty ? null : email,
-                      profilePhotoBase64: SharedPrefService.profilePhotoBase64 ?? '',
+                      profilePhotoBase64: _editedPhoto ?? SharedPrefService.profilePhotoBase64,
                     );
                     await SharedPrefService.setUserName(fullName);
                     if (email.isNotEmpty) {

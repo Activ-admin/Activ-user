@@ -24,6 +24,52 @@ describe('User Admin platform fees', () => {
   });
   afterEach(() => cleanup());
 
+  it('shows the venue list loading state and then the current rate', async () => {
+    render(<PlatformFeesScreen />);
+    expect(screen.getByText('Loading venues…')).toBeInTheDocument();
+    expect(await screen.findByText('Arena')).toBeVisible();
+    expect(screen.getByText('5.00% · VENUE')).toBeVisible();
+  });
+
+  it('blocks invalid rates and keeps the draft when publishing fails', async () => {
+    api.publishPlatformFee.mockRejectedValueOnce(new Error('Publish failed'));
+    render(<PlatformFeesScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+    const rate = screen.getByLabelText('Customer platform fee (%)');
+    const reason = screen.getByLabelText('Reason for change');
+    const submit = screen.getByRole('button', { name: 'Save and publish' });
+    fireEvent.change(reason, { target: { value: 'Policy update' } });
+    fireEvent.change(rate, { target: { value: '101' } });
+    fireEvent.click(submit);
+    expect(rate).toBeInvalid();
+    expect(api.publishPlatformFee).not.toHaveBeenCalled();
+    fireEvent.change(rate, { target: { value: '4.25' } });
+    fireEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Publish failed');
+    expect(reason).toHaveValue('Policy update');
+    expect(rate).toHaveValue(4.25);
+  });
+
+  it('opens the selected venue in a dialog and discards drafts on close', async () => {
+    api.getPlatformFees.mockResolvedValueOnce({ items: [
+      { id: 'one', name: 'North' }, { id: 'two', name: 'South' },
+    ], total: 2 });
+    render(<PlatformFeesScreen />);
+    const buttons = await screen.findAllByRole('button', { name: 'Manage' });
+    fireEvent.click(buttons[0]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('North');
+    fireEvent.change(screen.getByLabelText('Reason for change'), { target: { value: 'draft' } });
+    fireEvent.change(screen.getByLabelText('Effective from'), { target: { value: '2027-01-01T12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(buttons[1]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('South');
+    expect(screen.getByLabelText('Reason for change')).toHaveValue('');
+    expect(screen.getByLabelText('Effective from')).toHaveValue('');
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('renders only the User Platform Fee administration surface', async () => {
     render(<PlatformFeesScreen />);
     expect(await screen.findByRole('heading', { name: 'User Platform Fee' })).toBeInTheDocument();
@@ -41,6 +87,7 @@ describe('User Admin platform fees', () => {
     fireEvent.change(screen.getByLabelText('Reason for change'), { target: { value: 'Zero fee approved' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and publish' }));
     await waitFor(() => expect(api.publishPlatformFee).toHaveBeenCalledWith('venue-1', expect.objectContaining({ rateBps: 0, reason: 'Zero fee approved' })));
+    expect(await screen.findByRole('status')).toHaveTextContent('Platform fee published');
   });
 
   it('searches by venue/reference/city/partner and renders the effective preview', async () => {

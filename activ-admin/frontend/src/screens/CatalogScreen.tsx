@@ -1,3 +1,4 @@
+import { AdminDropdown } from './AdminDropdown';
 ﻿import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, TicketPercent } from 'lucide-react';
 import { AdminApi, type Coupon, type Redemption } from '../apiClient';
@@ -165,6 +166,7 @@ function CouponDialog({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!funding) return setError('Choose a funding source.');
     const form = new FormData(event.currentTarget);
     const field = (key: string) => String(form.get(key) ?? '').trim();
     const paise = (key: string) => Math.round(Number(field(key)) * 100);
@@ -226,16 +228,12 @@ function CouponDialog({
               Coupon code
               <input name="code" required defaultValue={c?.code} placeholder="WELCOME100" />
             </label>
-            <label>
-              Discount type
-              <select
-                value={percent ? 'percent' : 'flat'}
-                onChange={(e) => setPercent(e.target.value === 'percent')}
-              >
-                <option value="percent">Percentage</option>
-                <option value="flat">Flat amount</option>
-              </select>
-            </label>
+            <AdminDropdown
+              label="Discount type"
+              options={['Percentage', 'Flat amount']}
+              value={percent ? 'Percentage' : 'Flat amount'}
+              onChange={type => setPercent(type === 'Percentage')}
+            />
             <label>
               Discount ({percent ? '%' : '₹'})
               <input
@@ -300,21 +298,16 @@ function CouponDialog({
               Uses per customer
               <input type="number" min="1" name="user" required defaultValue={c?.perUserLimit ?? 1} />
             </label>
-            <label>
-              Discount funded by
-              <select value={funding} required onChange={(e) => setFunding(e.target.value)}>
-                <option disabled value="">
-                  Choose funding source
-                </option>
-                {Object.entries(fundingLabels).map(([key, name]) =>
-                  key !== 'UNCLASSIFIED' || c?.discountFunding === key ? (
-                    <option key={key} value={key}>
-                      {name}
-                    </option>
-                  ) : null,
-                )}
-              </select>
-            </label>
+            <div className="coupon-funding">
+              <AdminDropdown
+                label="Discount funded by"
+                options={Object.keys(fundingLabels).filter(key => key !== 'UNCLASSIFIED' || c?.discountFunding === key)}
+                value={funding}
+                display={key => fundingLabels[key] ?? 'Choose funding source'}
+                onChange={setFunding}
+                required
+              />
+            </div>
             {funding === 'SHARED' && (
               <label>
                 Partner share (%)

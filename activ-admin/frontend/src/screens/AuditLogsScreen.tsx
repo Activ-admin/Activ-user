@@ -2,16 +2,9 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { AdminApi, type AuditLogItem } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
 
-const PAGE_LIMIT = 20;
+import { AuditChanges, fieldLabel } from './AuditChanges';
 
-const formatJson = (value: unknown) => {
-  if (value === null || value === undefined) return '—';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-};
+const PAGE_LIMIT = 20;
 
 const getActorLabel = (log: AuditLogItem) => {
   if (!log.actor) return log.actorId ? `User (${log.actorId.slice(0, 8)}…)` : 'System';
@@ -228,7 +221,7 @@ export default function AuditLogsScreen() {
             </colgroup>
             <thead>
               <tr>
-                <th>Timestamp</th>
+                <th>Timestamp (IST)</th>
                 <th>Actor</th>
                 <th>Action</th>
                 <th>Entity</th>
@@ -304,7 +297,7 @@ export default function AuditLogsScreen() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '860px',
+              maxWidth: '920px', overflowWrap: 'anywhere',
               maxHeight: '85vh',
               overflowY: 'auto',
               padding: '24px',
@@ -314,7 +307,7 @@ export default function AuditLogsScreen() {
               <div>
                 <h2 style={{ fontSize: '20px', marginBottom: '4px' }}>Audit Event Details</h2>
                 <p style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                  {selectedLog.action} • {selectedLog.entityType} ({selectedLog.entityId})
+                  {formatAction(selectedLog.action)} • {fieldLabel(selectedLog.entityType)} ({selectedLog.entityId})
                 </p>
               </div>
               <button className="btn" type="button" onClick={() => setSelectedLog(null)}>
@@ -337,41 +330,11 @@ export default function AuditLogsScreen() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '8px' }}>Before</div>
-                <pre
-                  style={{
-                    background: 'rgba(0, 0, 0, 0.35)',
-                    padding: '12px',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    overflowX: 'auto',
-                    margin: 0,
-                  }}
-                >
-                  {formatJson(selectedLog.beforeJson)}
-                </pre>
-              </div>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '8px' }}>After</div>
-                <pre
-                  style={{
-                    background: 'rgba(0, 0, 0, 0.35)',
-                    padding: '12px',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    overflowX: 'auto',
-                    margin: 0,
-                  }}
-                >
-                  {formatJson(selectedLog.afterJson)}
-                </pre>
-              </div>
-            </div>
+            <AuditChanges before={selectedLog.beforeJson} after={selectedLog.afterJson} />
           </div>
         </div>
       )}
     </div>
   );
 }
+

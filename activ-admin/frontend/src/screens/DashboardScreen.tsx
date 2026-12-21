@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   Building2,
@@ -78,6 +79,7 @@ const getTokenEmail = () => {
 };
 
 export default function DashboardScreen() {
+  const navigate = useNavigate();
   const [dashboard, setDashboard] = useState<DashboardState>(emptyDashboard);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -269,7 +271,18 @@ export default function DashboardScreen() {
               </thead>
               <tbody>
                 {dashboard.recentBookings.map(booking => (
-                  <tr key={booking.id}>
+                  <tr
+                    key={booking.id}
+                    className="clickable-row"
+                    tabIndex={0}
+                    onClick={() => navigate('/bookings', { state: { bookingId: booking.id } })}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        event.currentTarget.click();
+                      }
+                    }}
+                  >
                     <td style={{ fontWeight: 800 }}>{booking.publicCode || booking.id}</td>
                     <td>{booking.user?.name || booking.user?.phoneE164 || 'No user'}</td>
                     <td>

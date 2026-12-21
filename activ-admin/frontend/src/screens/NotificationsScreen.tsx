@@ -1,8 +1,12 @@
 import { type FormEvent, useEffect, useState } from 'react';
+import { AdminDropdown } from './AdminDropdown';
 import { AdminApi, type NotificationItem, type NotificationStats } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
 
 const PAGE_LIMIT = 15;
+
+const statuses = ['', 'PENDING', 'SENT', 'FAILED'];
+const statusLabel = (value: string) => value ? value[0] + value.slice(1).toLowerCase() : 'All Statuses';
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -278,21 +282,7 @@ export default function NotificationsScreen() {
             onChange={(e) => setSearchInput(e.target.value)}
           />
         </div>
-        <div>
-          <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', color: 'var(--text-muted)' }}>
-            Status
-          </label>
-          <select
-            className="input-control"
-            value={statusInput}
-            onChange={(e) => setStatusInput(e.target.value)}
-          >
-            <option value="">All Statuses</option>
-            <option value="PENDING">PENDING</option>
-            <option value="SENT">SENT</option>
-            <option value="FAILED">FAILED</option>
-          </select>
-        </div>
+        <AdminDropdown label="Status" options={statuses} display={statusLabel} value={statusInput} onChange={setStatusInput} />
         <div style={{ display: 'flex', gap: '8px' }}>
           <button className="btn btn-primary" type="submit">
             Apply
@@ -341,7 +331,7 @@ export default function NotificationsScreen() {
                     <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{item.body}</div>
                   </td>
                   <td>
-                    <span className="badge" style={{ background: getStatusColor(item.status), color: '#fff' }}>
+                    <span className="badge" style={{ background: getStatusColor(item.status), color: '#050603', fontSize: '13px', lineHeight: 1.4 }}>
                       {item.status}
                     </span>
                   </td>

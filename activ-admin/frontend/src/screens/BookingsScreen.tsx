@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AdminApi } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
 
@@ -50,6 +51,8 @@ const refundStatusOptions = [
 ];
 
 export default function BookingsScreen() {
+  const { state } = useLocation();
+  const navigate = useNavigate();
   const [bookings, setBookings] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -105,6 +108,12 @@ export default function BookingsScreen() {
       setDetailsLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!state?.bookingId) return;
+    openBookingDetails({ id: state.bookingId });
+    navigate('/bookings', { replace: true, state: null });
+  }, [state?.bookingId, navigate]);
 
   const details = selectedBooking ? detailsCache[selectedBooking.id] : null;
 

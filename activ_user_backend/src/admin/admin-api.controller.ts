@@ -74,6 +74,10 @@ class PageQuery {
 
 class UsersQuery extends PageQuery {
   @IsOptional()
+  @IsIn(["customers"])
+  scope?: "customers";
+
+  @IsOptional()
   @IsString()
   search?: string;
 

@@ -91,29 +91,27 @@ button:disabled {
   display: flex;
   gap: 12px;
   min-height: 90px;
-  padding: 22px 26px;
+  padding: 12px 26px;
 }
 
 .brand-mark {
-  color: var(--primary);
-  flex-shrink: 0;
+  width: 84px;
+  height: auto;
 }
 
-.brand-title {
-  color: #fff;
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-  line-height: 1;
-  text-transform: uppercase;
+.login-logo {
+  display: block;
+  width: 128px;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
 }
 
 .brand-subtitle {
   color: var(--text-muted);
   display: block;
-  font-size: 12px;
-  font-weight: 500;
-  margin-top: 7px;
+  font-size: 15px;
+  font-weight: 600;
   text-transform: none;
 }
 
@@ -317,6 +315,58 @@ select.input-control option {
 select.input-control option:checked {
   background: var(--primary);
   color: #050603;
+}
+
+/* Let the browser position the menu while using the admin palette. */
+@supports (appearance: base-select) {
+  select.input-control,
+  select.input-control::picker(select) {
+    appearance: base-select;
+  }
+
+  select.input-control::picker-icon {
+    color: var(--primary);
+    align-self: center;
+  }
+
+  select.input-control::picker(select) {
+    margin-block: 6px;
+    padding: 5px;
+    background: #10130d;
+    border: 1px solid rgba(181, 255, 0, 0.35);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px #0009;
+    max-height: min(320px, 45dvh);
+    overflow-y: auto;
+    font: inherit;
+  }
+
+  select.input-control option {
+    padding: 10px 12px;
+    border-radius: 6px;
+    gap: 10px;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  select.input-control option:enabled:not(:checked):is(:hover, :focus) {
+    background: #263216;
+    color: var(--primary);
+  }
+
+  select.input-control option:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+
+  select.input-control option:checked {
+    font-weight: 700;
+  }
+
+  select.input-control option:disabled {
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
 }
 
 .stat-grid {

@@ -16,7 +16,6 @@ import {
   Star,
   Tags,
   Users,
-  Zap,
   Percent,
 } from 'lucide-react';
 import LoginScreen from './screens/LoginScreen';
@@ -80,11 +79,8 @@ const Sidebar = () => {
   return (
     <div className="sidebar">
       <div className="sidebar-header">
-        <Zap className="brand-mark" size={24} fill="currentColor" />
-        <div>
-          <div className="brand-title">ACTIV</div>
-          <span className="brand-subtitle">Admin Panel</span>
-        </div>
+        <img className="brand-mark" src="/activ-logo.png" alt="ACTIV" />
+        <span className="brand-subtitle">Admin Panel</span>
       </div>
       <div className="nav-list">
         <NavLink to="/dashboard" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
@@ -104,9 +100,6 @@ const Sidebar = () => {
           <MapPin size={20} /> Venues
         </NavLink>
         */}
-        {/* <NavLink to="/venues" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <MapPin size={20} /> Venues
-        </NavLink> */}
         <NavLink to="/payments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <CreditCard size={20} /> Payments
         </NavLink>

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AdminApi } from '../apiClient';
+import { usersCsv } from '../utils/usersCsv';
 import { formatIndiaDate, formatIndiaDateTime } from '../utils/indiaDate';
 
 type UserDetails = {
@@ -46,8 +47,7 @@ type UserDetails = {
     totalPaise: string;
     startsAt: string;
     createdAt: string;
-    facilityName: string;
-    venueName: string;
+    location: string;
     cityCode: string;
   }>;
 };
@@ -160,8 +160,10 @@ const normalizeUserDetails = (payload: any, tableUser: any): UserDetails => {
       totalPaise: booking.totalPaise ?? '0',
       startsAt: booking.startsAt,
       createdAt: booking.createdAt,
-      facilityName: booking.facilityName ?? booking.slot?.facility?.name ?? empty,
-      venueName: booking.venueName ?? booking.slot?.facility?.venue?.name ?? empty,
+      location: [
+        booking.venueName ?? booking.slot?.facility?.venue?.name,
+        booking.facilityName ?? booking.slot?.facility?.name,
+      ].filter(name => name && name !== empty).join(' / '),
       cityCode: booking.cityCode ?? booking.slot?.facility?.venue?.cityCode ?? empty,
     })),
   };
@@ -174,6 +176,8 @@ const normalizeFallbackUserDetails = (tableUser: any, error: unknown): UserDetai
 });
 
 export default function UsersScreen() {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -181,7 +185,8 @@ export default function UsersScreen() {
   const [appliedSearch, setAppliedSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
-  const [detailsCache, setDetailsCache] = useState<Record<string, UserDetails>>({});
+  const [details, setDetails] = useState<UserDetails | null>(null);
+  const detailRequest = useRef(0);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
@@ -202,14 +207,41 @@ export default function UsersScreen() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedUser]);
 
+  const fetchCustomers = (page: number, limit: number) => AdminApi.getUsers({
+    page, limit, scope: 'customers', status: 'ACTIVE',
+    ...(appliedSearch ? { search: appliedSearch } : {}),
+  });
+
+  const exportUsers = async () => {
+    setExporting(true);
+    setExportError(false);
+    try {
+      const rows = [];
+      for (let current = 1; ; current++) {
+        const result = await fetchCustomers(current, 100);
+        rows.push(...result.items);
+        if (rows.length >= result.total) break;
+        if (!result.items.length) throw new Error('Incomplete user list');
+      }
+      const file = new Blob([usersCsv(rows)], { type: 'text/csv;charset=utf-8' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'activ-users.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const loadUsers = async () => {
     try {
       setLoading(true);
-      const res = await AdminApi.getUsers({
-        page,
-        limit: 15,
-        ...(appliedSearch ? { search: appliedSearch } : {}),
-      });
+      const res = await fetchCustomers(page, 15);
       setUsers(res.items);
       setTotal(res.total);
     } catch (e) {
@@ -219,31 +251,23 @@ export default function UsersScreen() {
     }
   };
 
-  const openUserDetails = async (user: any, force = false) => {
+  const openUserDetails = async (user: any) => {
+    const request = ++detailRequest.current;
     setSelectedUser(user);
-    if (!force && detailsCache[user.id]) {
-      setDetailsError(null);
-      setDetailsLoading(false);
-      return;
-    }
+    setDetails(null);
 
     try {
       setDetailsLoading(true);
       setDetailsError(null);
-      const details = await AdminApi.getUserDetails(user.id);
-      setDetailsCache((cache) => ({ ...cache, [user.id]: normalizeUserDetails(details, user) }));
+      const payload = await AdminApi.getUserDetails(user.id);
+      if (request === detailRequest.current) setDetails(normalizeUserDetails(payload, user));
     } catch (e) {
-      setDetailsCache((cache) => ({
-        ...cache,
-        [user.id]: normalizeFallbackUserDetails(user, e),
-      }));
-      setDetailsError(null);
+      if (request === detailRequest.current) setDetails(normalizeFallbackUserDetails(user, e));
     } finally {
-      setDetailsLoading(false);
+      if (request === detailRequest.current) setDetailsLoading(false);
     }
   };
 
-  const details = selectedUser ? detailsCache[selectedUser.id] : null;
 
   return (
     <div>
@@ -252,10 +276,11 @@ export default function UsersScreen() {
           <h1 className="page-title">Users</h1>
           <p style={{ color: 'var(--text-muted)' }}>{total} total users</p>
         </div>
-        <button className="btn btn-primary" onClick={() => AdminApi.downloadCsv('/admin/users/csv', 'users.csv')}>
-          Export CSV
+        <button className="btn btn-primary" disabled={loading || exporting} onClick={exportUsers}>
+          {exporting ? 'Exporting…' : 'Export CSV'}
         </button>
       </div>
+      {exportError && <p role="alert">Could not export users. Please try again.</p>}
 
       <form
         className="users-toolbar"
@@ -340,7 +365,7 @@ export default function UsersScreen() {
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '20px', gap: '10px' }}>
         <button className="btn" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-        <button className="btn" disabled={users.length < 15} onClick={() => setPage((p) => p + 1)}>Next</button>
+        <button className="btn" disabled={page * 15 >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
       </div>
 
       {selectedUser && (
@@ -356,7 +381,7 @@ export default function UsersScreen() {
               <div className="user-detail-error">
                 <h2>Could not load user details</h2>
                 <p>{detailsError}</p>
-                <button className="btn btn-primary" type="button" onClick={() => openUserDetails(selectedUser, true)}>
+                <button className="btn btn-primary" type="button" onClick={() => openUserDetails(selectedUser)}>
                   Retry
                 </button>
               </div>
@@ -374,6 +399,14 @@ export default function UsersScreen() {
 
 function UserDetailsPanel({ details }: { details: UserDetails }) {
   const user = details.user;
+  const [failed, setFailed] = useState(false);
+  const photo = user.profilePhoto?.trim();
+  const src = photo && !/^(https?:\/\/|data:image\/|\/uploads\/)/i.test(photo)
+    ? 'data:image/' + (photo.startsWith('iVBOR') ? 'png' : photo.startsWith('UklGR') ? 'webp' : 'jpeg') + ';base64,' + photo
+    : photo;
+  const preview = src && !failed
+    ? <img className="user-detail-avatar" src={src} alt="Profile" onError={() => setFailed(true)} />
+    : null;
   const preferences =
     user.preferences && typeof user.preferences === 'object'
       ? Object.entries(user.preferences as Record<string, unknown>)
@@ -382,9 +415,7 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
   return (
     <div>
       <header className="user-detail-header">
-        {user.profilePhoto ? (
-          <img className="user-detail-avatar" src={user.profilePhoto} alt="" />
-        ) : (
+        {preview ?? (
           <div className="user-detail-avatar">{getInitials(user.name)}</div>
         )}
         <div>
@@ -420,7 +451,7 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
             ['Phone number', user.phoneE164],
             ['Email', user.email],
             ['ACTIV ID', user.activId ?? formatActivUserId(user.id)],
-            ['Profile image', user.profilePhoto],
+            ['Profile image', preview ?? (failed ? 'Image unavailable' : empty)],
           ]}
         />
       </section>
@@ -510,7 +541,7 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
               <div className="recent-booking-item" key={booking.id}>
                 <div>
                   <strong>{booking.publicCode}</strong>
-                  <span>{booking.venueName} / {booking.facilityName}</span>
+                  {booking.location && <span>{booking.location}</span>}
                 </div>
                 <div>
                   <span className="role-pill">{booking.status}</span>
@@ -536,13 +567,13 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
   );
 }
 
-function DetailGrid({ items }: { items: Array<[string, unknown]> }) {
+function DetailGrid({ items }: { items: Array<[string, ReactNode]> }) {
   return (
     <div className="detail-grid">
       {items.map(([label, value]) => (
         <div className="detail-field" key={label}>
           <span>{label}</span>
-          <strong>{value === null || value === undefined || value === '' ? empty : String(value)}</strong>
+          <strong>{value === null || value === undefined || value === '' ? empty : value}</strong>
         </div>
       ))}
     </div>

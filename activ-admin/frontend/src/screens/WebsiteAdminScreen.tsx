@@ -1,6 +1,6 @@
+import { AdminDropdown } from './AdminDropdown';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  ExternalLink,
   FileQuestion,
   Inbox,
   Pencil,
@@ -17,6 +17,8 @@ import {
   type WebsiteSocialLinks,
 } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
+
+const faqCategories = ['Players', 'Venue partners', 'Platform & Support'];
 
 type WebsiteAdminTab = 'messages' | 'faqs' | 'settings' | 'profile';
 
@@ -161,9 +163,6 @@ export default function WebsiteAdminScreen() {
           <h1 className="page-title">Website Admin</h1>
           <p>Manage website messages, FAQs, footer links, and admin profile.</p>
         </div>
-        <a className="btn btn-primary" href="http://localhost:5000/" target="_blank" rel="noreferrer">
-          <ExternalLink size={18} /> Backend
-        </a>
       </div>
 
       {error && <div className="dashboard-error">{error}</div>}
@@ -232,18 +231,8 @@ export default function WebsiteAdminScreen() {
 
           <form className="glass-card website-form" onSubmit={addFaq}>
             <div className="website-form-grid">
-              <label>
-                Category
-                <select
-                  className="input-control"
-                  value={newFaq.category}
-                  onChange={(event) => setNewFaq({ ...newFaq, category: event.target.value })}
-                >
-                  <option value="Players">Players</option>
-                  <option value="Venue partners">Venue partners</option>
-                  <option value="Platform & Support">Platform & Support</option>
-                </select>
-              </label>
+              <AdminDropdown label="Category" options={faqCategories} value={newFaq.category}
+                onChange={category => setNewFaq({ ...newFaq, category })} />
               <label>
                 Question
                 <input
@@ -282,15 +271,8 @@ export default function WebsiteAdminScreen() {
                     <article key={faq.id} className="glass-card website-faq-card">
                       {editingFaq?.id === faq.id ? (
                         <form className="website-edit-form" onSubmit={updateFaq}>
-                          <select
-                            className="input-control"
-                            value={editingFaq.category}
-                            onChange={(event) => setEditingFaq({ ...editingFaq, category: event.target.value })}
-                          >
-                            <option value="Players">Players</option>
-                            <option value="Venue partners">Venue partners</option>
-                            <option value="Platform & Support">Platform & Support</option>
-                          </select>
+                          <AdminDropdown label="Category" options={faqCategories} value={editingFaq.category}
+                            onChange={category => setEditingFaq({ ...editingFaq, category })} />
                           <input
                             className="input-control"
                             required

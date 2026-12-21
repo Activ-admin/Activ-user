@@ -1,0 +1,133 @@
+﻿.fees-page {
+  display: grid;
+  gap: 22px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fees-page .page-header {
+  margin: 0;
+}
+.fees-page .page-header p,
+.fee-content header p {
+  margin-top: 6px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.fee-search {
+  display: flex;
+  gap: 14px;
+  padding: 20px;
+  align-items: end;
+}
+.fee-search label {
+  flex: 1;
+  min-width: 0;
+}
+.fees-page label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.fee-search .btn {
+  height: 46px;
+  padding-inline: 28px;
+}
+.fee-list {
+  overflow: hidden;
+}
+.fee-list h2 {
+  padding: 20px 22px;
+  font-size: 20px;
+}
+.fees-page .table-wrap {
+  overflow-x: auto;
+}
+.fee-list :is(td, th):last-child {
+  text-align: right;
+  padding-right: 22px;
+}
+body:has(.fee-dialog[open]) {
+  overflow: hidden;
+}
+.fee-dialog {
+  margin: auto;
+  width: min(720px, 94vw);
+  max-height: 90dvh;
+  padding: 0;
+  border: 1px solid #394322;
+  border-radius: 16px;
+  background: #10120d;
+  color: #fff;
+  color-scheme: dark;
+}
+.fee-dialog::backdrop {
+  background: #000b;
+  backdrop-filter: blur(5px);
+}
+.fee-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(16px, 4vw, 28px);
+  gap: 18px;
+}
+.fee-content header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.fee-content header h2 {
+  font-size: 22px;
+}
+.fee-content header button {
+  font-size: 22px;
+  padding: 6px 12px;
+}
+.fee-preview {
+  padding: 14px;
+  background: #bcff0010;
+  border-radius: 8px;
+}
+.fee-content form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.fee-content input {
+  min-width: 0;
+}
+.fee-content label:last-of-type,
+.fee-actions {
+  grid-column: 1/-1;
+}
+.fee-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fee-content h3 {
+  border-top: 1px solid #ffffff20;
+  padding-top: 20px;
+  font-size: 17px;
+}
+.fees-page [role="alert"] {
+  color: #ff9898;
+}
+.fees-page [role="status"] {
+  color: var(--primary);
+}
+@media (max-width: 600px) {
+  .fee-search,
+  .fee-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .fee-content form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fee-search {
+    padding: 16px;
+  }
+}

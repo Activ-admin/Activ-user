@@ -2,6 +2,9 @@
 import { AdminApi, type AppFaq, type AppPolicy } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
 import './ContentScreen.css';
+import { CalendarX2, CalendarClock, Wallet, UserRoundX } from 'lucide-react';
+
+const policyIcons = [CalendarX2, CalendarClock, Wallet, UserRoundX];
 
 const booking = {
   'cancellation-policy': 'Cancellation Policy',
@@ -110,14 +113,19 @@ export default function ContentScreen() {
         <div><h1 className="page-title">Content</h1><p>Manage policies and FAQs for the ACTIV user app.</p></div>
         <button className="btn" disabled={busy || !!editor} onClick={() => setRefresh(n => n + 1)}>Refresh</button>
       </header>
-      <div className="content-actions">
-        {tabs.map(key => <button key={key} disabled={busy} className="btn"
+      <div className="content-sections" role="group" aria-label="Content sections">
+        {tabs.map(key => <button key={key} disabled={busy}
           aria-pressed={key === 'booking-policy' ? type in booking : type === key}
           onClick={() => changeType(key)}>{key === 'booking-policy' ? 'Booking Policies' : titles[key]}</button>)}
       </div>
-      {type in booking && <div className="content-actions subtypes">
-        {Object.entries(booking).map(([key, name]) => <button key={key} className="btn" disabled={busy}
-          aria-pressed={type === key} onClick={() => changeType(key)}>{name}</button>)}
+      {type in booking && <div className="booking-types" role="group" aria-label="Booking policies">
+        {Object.entries(booking).map(([key, name], index) => {
+          const Icon = policyIcons[index];
+          return <button key={key} disabled={busy} aria-pressed={type === key}
+            onClick={() => changeType(key)}>
+            <Icon size={17} aria-hidden="true" />{name}
+          </button>;
+        })}
       </div>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

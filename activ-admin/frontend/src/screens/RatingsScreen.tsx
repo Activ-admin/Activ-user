@@ -1,102 +1,178 @@
-﻿import { useEffect, useState } from 'react';
-import { Star } from 'lucide-react';
-import { AdminApi, type RatingsResponse } from '../apiClient';
-import { formatIndiaDateTime } from '../utils/indiaDate';
-import './RatingsScreen.css';
+﻿import { useEffect, useState } from "react";
+import { Star } from "lucide-react";
+import { AdminApi, type RatingsResponse } from "../apiClient";
+import { formatIndiaDateTime } from "../utils/indiaDate";
+import "./RatingsScreen.css";
 
 const limit = 15;
 
 export default function RatingsScreen() {
+  const [venues, setVenues] = useState<{ id: string; name: string }[]>([]);
+  const [selected, setSelected] = useState<{ id: string; name: string } | null>(
+    null,
+  );
   const [data, setData] = useState<RatingsResponse>({ venues: [], items: [] });
-  const [venueId, setVenueId] = useState('');
+  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
 
   useEffect(() => {
     let active = true;
-    setState('loading');
-    AdminApi.getRatings({ venueId: venueId || undefined, page, limit }).then(result => {
-      if (!active) return;
-      if (venueId && !result.venues.some(v => v.id === venueId)) {
-        setVenueId('');
-        setPage(1);
-        return;
+    async function load() {
+      if (selected) {
+        const result = await AdminApi.getRatings({
+          venueId: selected.id,
+          page,
+          limit,
+        });
+        if (!active) return;
+        setData(result);
+        setTotal(result.venues.find((v) => v.id === selected.id)?.count ?? 0);
+      } else {
+        const result = await AdminApi.getVenues({ page, limit });
+        if (!active) return;
+        setVenues(result.items);
+        setTotal(result.total);
       }
-      if (page > 1 && !result.items.length) {
-        setPage(1);
-        return;
-      }
-      setData(result);
-      setState('ready');
-    }).catch(() => { if (active) setState('error'); });
-    return () => { active = false; };
-  }, [venueId, page, refresh]);
+      setState("ready");
+    }
+    load().catch(() => {
+      if (active) setState("error");
+    });
+    return () => {
+      active = false;
+    };
+  }, [selected, page, refresh]);
 
-  const venues = new Map(data.venues.map(v => [v.id, v]));
-  const selected = venues.get(venueId);
-  const total = data.venues.reduce((sum, v) => sum + v.count, 0);
-  const average = total ? data.venues.reduce((sum, v) => sum + v.average * v.count, 0) / total : 0;
-  const count = selected?.count ?? total;
-  const filters = [{ id: '', name: 'All venues', city: '', count: total, average }, ...data.venues];
-
+  function goTo(next: number) {
+    setState("loading");
+    setPage(next);
+    setRefresh((n) => n + 1);
+  }
+  const summary = selected && data.venues.find((v) => v.id === selected.id);
   return (
     <div className="ratings-page">
       <header className="page-header">
         <div>
-          <h1 className="page-title">Ratings</h1>
-          <p>Published venue reviews from the user app</p>
+          <h1 className="page-title">{selected?.name ?? "Ratings"}</h1>
+          {state === "ready" && summary && (
+            <p className="rating-summary">
+              <Star size={18} fill="currentColor" />{" "}
+              {summary.average.toFixed(1)} / 5 · {summary.count}{" "}
+              {summary.count === 1 ? "review" : "reviews"}
+            </p>
+          )}
         </div>
-        <button className="btn" disabled={state === 'loading'} onClick={() => setRefresh(n => n + 1)}>Refresh</button>
+        {selected && (
+          <button
+            className="btn"
+            onClick={() => {
+              setSelected(null);
+              goTo(1);
+            }}
+          >
+            Back to venues
+          </button>
+        )}
       </header>
-      {total > 0 && (
-        <div className="rating-filters" role="group" aria-label="Filter by venue">
-          {filters.map(v => (
-            <button className="glass-card" key={v.id} aria-pressed={venueId === v.id}
-              onClick={() => { setVenueId(v.id); setPage(1); }}>
-              <strong>{v.name}{v.city && <small> · {v.city}</small>}</strong>
-              <span><Star size={17} fill="currentColor" aria-hidden="true" /> {v.average.toFixed(1)} / 5
-                <small>{v.count} {v.count === 1 ? 'review' : 'reviews'}</small>
-              </span>
+      {state === "loading" ? (
+        <p className="rating-message" role="status">
+          Loading…
+        </p>
+      ) : state === "error" ? (
+        <div role="alert">
+          Unable to load {selected ? "ratings" : "venues"}.{" "}
+          <button className="btn" onClick={() => goTo(page)}>
+            Retry
+          </button>
+        </div>
+      ) : !selected ? (
+        <div className="rating-filters">
+          {venues.map((v) => (
+            <button
+              key={v.id}
+              className="glass-card"
+              onClick={() => {
+                setSelected(v);
+                goTo(1);
+              }}
+            >
+              <strong>{v.name}</strong>
             </button>
           ))}
+          {!venues.length && <p>No venues found.</p>}
         </div>
-      )}
-      <div className="glass-card table-wrapper">
-        {state === 'loading' ? <p className="rating-message" role="status">Loading ratings…</p>
-          : state === 'error' ? <p className="rating-message" role="alert">Could not load ratings. Refresh to try again.</p>
-          : !count ? <p className="rating-message">No published venue ratings yet.</p>
-          : (
-            <table>
-              <thead><tr><th>Venue</th><th>User</th><th>Rating</th><th>Review</th><th>Booking</th><th>Submitted (IST)</th></tr></thead>
-              <tbody>
-                {data.items.map(review => {
-                  const venue = venues.get(review.venueId);
+      ) : !total ? (
+        <p className="rating-message">
+          No published ratings for this venue yet.
+        </p>
+      ) : (
+        <div className="glass-card table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Rating</th>
+                <th>Review</th>
+                <th>Booking</th>
+                <th>Submitted (IST)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items
+                .filter((review) => review.venueId === selected.id)
+                .map((review) => {
                   return (
                     <tr key={review.id}>
-                      <td><strong>{venue?.name ?? 'Unknown venue'}</strong><small>{venue?.city}</small></td>
-                      <td>{review.userName || 'Unnamed user'}</td>
+                      <td>{review.userName || "Unnamed user"}</td>
                       <td>
-                        <span className="rating-stars" aria-label={review.rating + ' out of 5'}>
-                          {[1,2,3,4,5].map(n => <Star key={n} size={15} aria-hidden="true"
-                            fill={n <= review.rating ? 'currentColor' : 'none'} opacity={n <= review.rating ? 1 : 0.35} />)}
+                        <span
+                          className="rating-stars"
+                          aria-label={review.rating + " out of 5"}
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star
+                              key={n}
+                              size={15}
+                              aria-hidden="true"
+                              fill={
+                                n <= review.rating ? "currentColor" : "none"
+                              }
+                              opacity={n <= review.rating ? 1 : 0.35}
+                            />
+                          ))}
                         </span>
                       </td>
-                      <td className="rating-comment">{review.body?.trim() || <small>No comment</small>}</td>
+                      <td className="rating-comment">
+                        {review.body?.trim() || <small>No comment</small>}
+                      </td>
                       <td>{review.bookingCode}</td>
                       <td>{formatIndiaDateTime(review.createdAt)}</td>
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          )}
-      </div>
-      {state === 'ready' && count > limit && (
+            </tbody>
+          </table>
+        </div>
+      )}
+      {state === "ready" && total > limit && (
         <footer>
-          <button className="btn" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button>
-          Page {page} of {Math.ceil(count / limit)}
-          <button className="btn" disabled={page * limit >= count} onClick={() => setPage(p => p + 1)}>Next</button>
+          <button
+            className="btn"
+            disabled={page === 1}
+            onClick={() => goTo(page - 1)}
+          >
+            Previous
+          </button>
+          Page {page} of {Math.ceil(total / limit)}
+          <button
+            className="btn"
+            disabled={page * limit >= total}
+            onClick={() => goTo(page + 1)}
+          >
+            Next
+          </button>
         </footer>
       )}
     </div>
