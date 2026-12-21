@@ -28,7 +28,7 @@ import {
 
 type DashboardState = {
   overview: any;
-  revenueData: Array<{ date: string; revenue: number }>;
+  revenueData: Array<{ date: string; fullDate: string; revenue: number }>;
   bookingStatusData: Array<{ status: string; count: number }>;
   recentBookings: any[];
   users: any[];
@@ -119,10 +119,14 @@ export default function DashboardScreen() {
         const refunds = refundsResult.status === 'fulfilled' ? refundsResult.value.items : [];
         const tickets = ticketsResult.status === 'fulfilled' ? ticketsResult.value.items : [];
 
-        const revenueData = revenue.map((item: any) => ({
-          date: new Date(item.day || item.date || item.createdAt).toISOString().substring(5, 10),
-          revenue: moneyFromPaise(item.customerCollectionsPaise ?? item.amountPaise ?? item.totalPaise),
-        }));
+        const revenueData = revenue.map((item: any) => {
+          const fullDate = new Date(item.day || item.date || item.createdAt).toISOString().slice(0, 10);
+          return {
+            fullDate,
+            date: fullDate.slice(5),
+            revenue: moneyFromPaise(item.customerCollectionsPaise ?? item.amountPaise ?? item.totalPaise),
+          };
+        });
 
         const bookingStatusData = bookingStatus.map((item: any) => ({
           status: item.status || item.bookingStatus || item.name || 'Unknown',
@@ -180,6 +184,25 @@ export default function DashboardScreen() {
 
   if (loading) return <div className="loading-state">Loading dashboard...</div>;
 
+  const exportRevenue = () => {
+    if (!dashboard.revenueData.length) {
+      setError('No revenue data is available to export for the last 30 days.');
+      return;
+    }
+    const csv = [
+      'Date,Customer collections after processed refunds (INR)',
+      ...dashboard.revenueData.map(({ fullDate, revenue }) => `${fullDate},${revenue.toFixed(2)}`),
+    ].join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'revenue.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <div className="dashboard-page">
       <div className="page-header">
@@ -187,7 +210,7 @@ export default function DashboardScreen() {
           <h1 className="page-title">Dashboard</h1>
           <p>Business overview</p>
         </div>
-        <button className="btn btn-primary" onClick={() => AdminApi.downloadCsv('/admin/dashboard/revenue/csv', 'revenue.csv')}>
+        <button type="button" className="btn btn-primary" onClick={exportRevenue}>
           Export CSV
         </button>
       </div>
