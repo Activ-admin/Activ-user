@@ -24,6 +24,20 @@ describe('User Admin platform fees', () => {
   });
   afterEach(() => cleanup());
 
+  it('clears a scheduled date without publishing or closing the fee editor', async () => {
+    render(<PlatformFeesScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+    const date = screen.getByLabelText('Effective from');
+    fireEvent.click(date);
+    fireEvent.click(screen.getByText('Apply'));
+    expect(date).not.toHaveTextContent('Immediately');
+    fireEvent.click(date);
+    fireEvent.click(screen.getByText('Clear'));
+    expect(date).toHaveTextContent('Immediately');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Manage platform fee');
+    expect(api.publishPlatformFee).not.toHaveBeenCalled();
+  });
+
   it('shows the venue list loading state and then the current rate', async () => {
     render(<PlatformFeesScreen />);
     expect(screen.getByText('Loading venues…')).toBeInTheDocument();
@@ -59,13 +73,21 @@ describe('User Admin platform fees', () => {
     fireEvent.click(buttons[0]);
     expect(screen.getByRole('dialog')).toHaveTextContent('North');
     fireEvent.change(screen.getByLabelText('Reason for change'), { target: { value: 'draft' } });
-    fireEvent.change(screen.getByLabelText('Effective from'), { target: { value: '2027-01-01T12:00' } });
+    fireEvent.click(screen.getByLabelText('Effective from'));
+    fireEvent.click(screen.getByRole('button', {name: 'Next month'}));
+    fireEvent.click(screen.getByRole('button', {name: /^10 [A-Za-z]+ [0-9]{4}$/}));
+    fireEvent.change(screen.getByLabelText('Hour'), {target: {value: '12'}});
+    fireEvent.change(screen.getByLabelText('Minute'), {target: {value: '00'}});
+    fireEvent.click(screen.getByRole('button', {name: 'PM'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Apply'}));
+    expect(screen.getByLabelText('Effective from')).toHaveTextContent(/12:00 pm/i);
+    expect(api.publishPlatformFee).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(buttons[1]);
     expect(screen.getByRole('dialog')).toHaveTextContent('South');
     expect(screen.getByLabelText('Reason for change')).toHaveValue('');
-    expect(screen.getByLabelText('Effective from')).toHaveValue('');
+    expect(screen.getByLabelText('Effective from')).toHaveTextContent('Immediately');
     fireEvent.click(screen.getByRole('dialog'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });

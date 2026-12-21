@@ -400,12 +400,16 @@ export default function UsersScreen() {
 function UserDetailsPanel({ details }: { details: UserDetails }) {
   const user = details.user;
   const [failed, setFailed] = useState(false);
+  const photoDialog = useRef<HTMLDialogElement>(null);
   const photo = user.profilePhoto?.trim();
   const src = photo && !/^(https?:\/\/|data:image\/|\/uploads\/)/i.test(photo)
     ? 'data:image/' + (photo.startsWith('iVBOR') ? 'png' : photo.startsWith('UklGR') ? 'webp' : 'jpeg') + ';base64,' + photo
     : photo;
   const preview = src && !failed
-    ? <img className="user-detail-avatar" src={src} alt="Profile" onError={() => setFailed(true)} />
+    ? <button type="button" className="profile-photo-trigger" aria-label="Open profile image"
+        aria-haspopup="dialog" onClick={() => photoDialog.current?.showModal()}>
+        <img className="user-detail-avatar" src={src} alt="Profile" onError={() => setFailed(true)} />
+      </button>
     : null;
   const preferences =
     user.preferences && typeof user.preferences === 'object'
@@ -414,6 +418,28 @@ function UserDetailsPanel({ details }: { details: UserDetails }) {
 
   return (
     <div>
+      {preview && (
+        <dialog ref={photoDialog} className="profile-photo-dialog" aria-label="Profile image preview"
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              event.preventDefault();
+              event.currentTarget.close();
+            }
+          }}
+          onClick={event => {
+            if (event.target === event.currentTarget) event.currentTarget.close();
+          }}>
+          <div>
+            <header>
+              <strong>{user.name || 'Profile image'}</strong>
+              <button type="button" className="btn" aria-label="Close image preview"
+                onClick={() => photoDialog.current?.close()}>×</button>
+            </header>
+            <img src={src} alt={`Profile photo of ${user.name || 'user'}`} />
+          </div>
+        </dialog>
+      )}
       <header className="user-detail-header">
         {preview ?? (
           <div className="user-detail-avatar">{getInitials(user.name)}</div>

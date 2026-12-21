@@ -1,0 +1,48 @@
+.fee-date-field { display: grid; gap: 8px; min-width: 0; }
+.fee-date-field button { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+.fee-date-field svg { color: var(--primary); }
+.fee-calendar {
+  margin: auto;
+  padding: 0;
+  width: min(390px, 95vw);
+  max-height: 92dvh;
+  color: #fff;
+  background: #10130e;
+  border: 1px solid #46572b;
+  border-radius: 16px;
+  box-shadow: 0 16px 60px #0009;
+  color-scheme: dark;
+}
+.fee-calendar::backdrop { background: #000a; backdrop-filter: blur(4px); }
+.fee-calendar form { display: grid; gap: 16px; padding: clamp(10px, 4vw, 20px); }
+.calendar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.calendar-row strong { flex: 1; text-align: center; }
+.calendar-row:nth-child(3) { border-top: 1px solid var(--card-border); padding-top: 14px; font-size: 14px; }
+.calendar-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.calendar-days span { text-align: center; color: var(--text-muted); font-size: 13px; padding-bottom: 6px; }
+.fee-calendar :is(input, button) {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.fee-calendar .calendar-row button { padding: 0 8px; background: #ffffff0d; }
+.fee-calendar input { width: 46px; text-align: center; background: #22251f; cursor: text; }
+.fee-calendar button[aria-current] { border-color: var(--primary); }
+.fee-calendar form button:hover { background: #303e1a; color: var(--primary); }
+.fee-calendar :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.fee-calendar form button:is([aria-pressed=true], .calendar-apply) {
+  background: var(--primary);
+  color: #080a05;
+  font-weight: 700;
+}
+.fee-calendar form .calendar-apply { margin-left: auto; padding-inline: 22px; }
+@media (max-width: 380px) {
+  .calendar-row:nth-child(3) strong { flex-basis: 100%; }
+  .calendar-row { justify-content: center; }
+}

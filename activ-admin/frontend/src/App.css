@@ -293,6 +293,43 @@
   padding-right: 48px;
 }
 
+.profile-photo-trigger {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: zoom-in;
+}
+.profile-photo-trigger:is(:hover, :focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.profile-photo-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(680px, 92vw);
+  max-height: 92dvh;
+  background: #10130d;
+  color: white;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+}
+.profile-photo-dialog::backdrop { background: #000c; }
+.profile-photo-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.profile-photo-dialog img {
+  display: block;
+  width: 100%;
+  max-height: 76dvh;
+  object-fit: contain;
+}
 .user-detail-avatar {
   align-items: center;
   background: var(--primary);
@@ -1112,3 +1149,22 @@ dialog.ticket-dialog {
 .ticket-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ticket-actions select { flex: 1 1 180px; color-scheme: dark; }
 .ticket-actions option { background: #141810; color: white; }
+.booking-detail-modal .booking-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.booking-detail-modal .detail-grid + .detail-grid {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--card-border);
+}
+.booking-detail-modal .detail-field:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.booking-detail-modal .detail-field strong,
+.booking-summary .user-summary-card span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .booking-detail-modal .booking-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .booking-detail-modal .detail-grid { grid-template-columns: 1fr; }
+}

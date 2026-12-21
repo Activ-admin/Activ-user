@@ -75,6 +75,7 @@ export class AdminVenuesService {
   }
 
   async list(params: {
+    scope?: "live";
     status?: PublishStatus;
     cityCode?: string;
     search?: string;
@@ -85,6 +86,10 @@ export class AdminVenuesService {
     const limit = Math.min(100, Math.max(1, params.limit ?? 20));
     const where: Record<string, unknown> = {};
     if (params.status) where.status = params.status;
+    if (params.scope === "live") {
+      where.status = PublishStatus.PUBLISHED;
+      where.bookingAccept = true;
+    }
     if (params.cityCode) where.cityCode = params.cityCode;
     if (params.search)
       where.name = { contains: params.search.trim(), mode: "insensitive" };

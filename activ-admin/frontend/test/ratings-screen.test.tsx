@@ -17,6 +17,7 @@ afterEach(cleanup);
 it('shows only venue names until selected and isolates reviews by venue', async () => {
   render(<RatingsScreen />);
   const venue = await screen.findByRole('button',{name:'Arena'});
+  expect(AdminApi.getVenues).toHaveBeenCalledWith({page:1,limit:15,scope:'live'});
   expect(AdminApi.getRatings).not.toHaveBeenCalled();
   expect(screen.queryByRole('table')).toBeNull();
   fireEvent.click(venue);

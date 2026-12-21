@@ -30,7 +30,7 @@ export default function RatingsScreen() {
         setData(result);
         setTotal(result.venues.find((v) => v.id === selected.id)?.count ?? 0);
       } else {
-        const result = await AdminApi.getVenues({ page, limit });
+        const result = await AdminApi.getVenues({ page, limit, scope: "live" });
         if (!active) return;
         setVenues(result.items);
         setTotal(result.total);
@@ -101,7 +101,7 @@ export default function RatingsScreen() {
               <strong>{v.name}</strong>
             </button>
           ))}
-          {!venues.length && <p>No venues found.</p>}
+          {!venues.length && <p>No live venues found.</p>}
         </div>
       ) : !total ? (
         <p className="rating-message">

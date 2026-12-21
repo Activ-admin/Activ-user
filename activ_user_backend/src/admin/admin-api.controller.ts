@@ -106,6 +106,10 @@ class BookingsQuery extends PageQuery {
 
 class VenuesQuery extends PageQuery {
   @IsOptional()
+  @IsIn(["live"])
+  scope?: "live";
+
+  @IsOptional()
   @IsEnum(PublishStatus)
   status?: PublishStatus;
 

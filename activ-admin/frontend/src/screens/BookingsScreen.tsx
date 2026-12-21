@@ -1,6 +1,8 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AdminApi } from '../apiClient';
+import { platformFeeGstPaise } from '../utils/platformFeeGst';
+import { downloadBookings } from '../utils/bookingsCsv';
 import { formatIndiaDateTime } from '../utils/indiaDate';
 
 const empty = '-';
@@ -57,6 +59,20 @@ export default function BookingsScreen() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+
+  async function exportBookings() {
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadBookings();
+    } catch {
+      setExportError('Could not export all bookings. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  }
   const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
   const [detailsCache, setDetailsCache] = useState<Record<string, any>>({});
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -124,10 +140,11 @@ export default function BookingsScreen() {
           <h1 className="page-title">Bookings</h1>
           <p style={{ color: 'var(--text-muted)' }}>{total} total bookings</p>
         </div>
-        <button className="btn btn-primary" onClick={() => AdminApi.downloadCsv('/admin/bookings/csv', 'bookings.csv')}>
-          Export CSV
+        <button type="button" className="btn btn-primary" disabled={exporting} onClick={exportBookings}>
+          {exporting ? 'Exporting…' : 'Export CSV'}
         </button>
       </div>
+      {exportError && <p role="alert">{exportError}</p>}
 
       <div className="glass-card table-wrapper">
         {loading ? (
@@ -249,14 +266,13 @@ function BookingDetailsPanel({
   const facility = slot?.facility;
   const venue = facility?.venue;
   const profile = venue?.partnerProfile;
-  const payment = booking.payments?.[0];
+
   const coupon = booking.attempt?.coupon;
   const snapshot = booking.financialSnapshot || {};
   const financial = snapshot.financial || {};
-  const gst = snapshot.gst || {};
   const platformFee = financial.customerPlatformFee?.amountPaise;
-  const platformFeeGst = gst.customerPlatformFee?.totalPaise;
-  const totalRefunded = (booking.refunds || []).reduce(
+  const platformFeeGst = platformFeeGstPaise(snapshot);
+  const totalRefunded = (booking.refunds || []).filter((refund: any) => refund.status === 'PROCESSED').reduce(
     (total: number, refund: any) => total + Number(refund.amountPaise ?? 0),
     0,
   );
@@ -402,8 +418,8 @@ function BookingDetailsPanel({
     <div>
       <header className="booking-detail-header">
         <div>
-          <h2>{booking.publicCode || booking.id}</h2>
-          <p>Created {formatDateTime(booking.createdAt)}</p>
+          <h2>{booking.publicCode || 'Booking details'}</h2>
+          {booking.createdAt && <p>Created {formatDateTime(booking.createdAt)} IST</p>}
         </div>
         <span className="badge" style={{ background: getStatusColor(booking.status), color: '#050603' }}>
           {booking.status}
@@ -412,96 +428,34 @@ function BookingDetailsPanel({
 
       <div className="user-summary-grid booking-summary">
         <SummaryCard label="Total Amount" value={formatMoney(booking.totalPaise)} />
-        <SummaryCard label="Payment Status" value={payment?.status?.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (char: string) => char.toUpperCase()) || empty} />
-        <SummaryCard label="Duration" value={booking.durationMinutes ? `${booking.durationMinutes} min` : minutesBetween(bookingStart, bookingEnd)} />
-        <SummaryCard label="Status" value={booking.status || empty} />
+        <SummaryCard label="Payment status" value={managedPayment?.status?.replace(/_/g, ' ') || 'No payment recorded'} />
+        <SummaryCard label="Duration" value={booking.durationMinutes ? booking.durationMinutes + ' min' : minutesBetween(bookingStart, bookingEnd)} />
+        {booking.participantCount != null
+          ? <SummaryCard label="Participants" value={booking.participantCount} />
+          : <SummaryCard label="Quantity" value={booking.attempt?.quantity} />}
       </div>
 
       <section className="user-detail-section">
-        <h3>Booking Information</h3>
-        <DetailGrid
-          items={[
-            ['Internal booking UUID', booking.id],
-            ['Booking ID', booking.publicCode],
-            ['Booking status', booking.status],
-            ['Policy version', booking.policyVersion],
-            ['Booking attempt ID', booking.attempt?.id],
-            ['Attempt status', booking.attempt?.status],
-            ['Quantity / guests', booking.attempt?.quantity],
-            ['Participants', booking.participantCount],
-            ['Resource quantity', booking.resourceQuantity],
-            ['Occurrence quantity', booking.occurrenceQuantity],
-            ['Charge model', booking.chargeModelSnapshot],
-            ['Pricing basis', booking.pricingBasisSnapshot],
-            ['Booking config version', booking.bookingConfigVersion],
-            ['Reschedule count', booking.rescheduleCount],
-            ['Created at', formatDateTime(booking.createdAt)],
-            ['Updated at', formatDateTime(booking.updatedAt)],
-          ]}
-        />
-      </section>
-
-      <section className="user-detail-section">
-        <h3>Customer Information</h3>
-        <DetailGrid
-          items={[
-            ['User ID', booking.user?.id],
-            ['Full name', booking.user?.name],
-            ['Phone', booking.user?.phoneE164],
-            ['Email', booking.user?.email],
-            ['Account status', booking.user?.status],
-            ['Joined date', formatDateTime(booking.user?.createdAt)],
-          ]}
-        />
-      </section>
-
-      <section className="user-detail-section">
-        <h3>Venue / Facility Information</h3>
-        <DetailGrid
-          items={[
-            ['Venue ID', venue?.id],
-            ['Venue name', profile?.displayName || venue?.name],
-            ['Venue status', venue?.status],
-            ['Address line 1', profile?.addressLine1],
-            ['Address line 2', profile?.addressLine2],
-            ['City', profile?.city || venue?.cityCode],
-            ['State', profile?.state],
-            ['Pincode', profile?.postalCode],
-            ['Facility ID', facility?.id],
-            ['Facility name', facility?.name],
-            ['Facility capacity', facility?.capacity],
-            ['Activity / sport', facility?.activity?.name],
-            ['Activity type', facility?.activity?.type],
-            ['Sport code', facility?.activity?.sportCode],
-            ['Slot ID', slot?.id],
-          ]}
-        />
-      </section>
-
-      <section className="user-detail-section">
-        <h3>Slot / Timing Information</h3>
-        <DetailGrid
-          items={[
-            ['Booking date', formatDateTime(booking.startsAt)],
-            ['Start date/time', formatDateTime(bookingStart)],
-            ['Final end date/time', formatDateTime(bookingEnd)],
-            ['Primary slot start', formatDateTime(slot?.startsAt)],
-            ['Primary slot end', formatDateTime(slot?.endsAt)],
-            ['Duration', booking.durationMinutes ? `${booking.durationMinutes} min` : minutesBetween(bookingStart, bookingEnd)],
-            ['Slot status', slot?.status],
-            ['Slot capacity', slot?.capacity],
-            ['Booked quantity', slot?.bookedQuantity],
-            ['Completed/cancelled at', formatDateTime(cancelEvent?.createdAt)],
-            ['Timezone', empty],
-          ]}
-        />
-        {allocations.length > 0 && (
+        <h3>Venue and schedule</h3>
+        <DetailGrid items={[
+          ['Venue', profile?.displayName || venue?.name],
+          ['Facility', facility?.name],
+          ['Starts (IST)', formatDateTime(bookingStart)],
+          ['Ends (IST)', formatDateTime(bookingEnd)],
+          ['Activity', facility?.activity?.name !== facility?.name ? facility?.activity?.name : null],
+          ['Venue phone', profile?.contactPhoneE164],
+          ['Address', [profile?.addressLine1, profile?.addressLine2, profile?.city || venue?.cityCode, profile?.state, profile?.postalCode].filter(Boolean).join(', ')],
+          ['Resources booked', booking.resourceQuantity],
+          ['Occurrences', booking.occurrenceQuantity],
+          ['Reschedules', booking.rescheduleCount > 0 ? booking.rescheduleCount : null],
+        ]} />
+        {allocations.length > 1 && (
           <div className="compact-list">
             {allocations.map((allocation: any, index: number) => (
               <div className="compact-list-item" key={allocation.id}>
                 <div>
                   <strong>Interval {index + 1}: {formatDateTime(allocation.slot?.startsAt)} – {formatDateTime(allocation.slot?.endsAt)}</strong>
-                  <span>{allocation.slot?.id} / inventory {allocation.inventoryQuantity} / {formatMoney(allocation.unitPricePaise)}</span>
+                  <span>Quantity {allocation.inventoryQuantity} · {formatMoney(allocation.unitPricePaise)}</span>
                 </div>
               </div>
             ))}
@@ -510,75 +464,49 @@ function BookingDetailsPanel({
       </section>
 
       <section className="user-detail-section">
-        <h3>Payment Information</h3>
-        {(booking.payments || []).length > 0 ? (
-          <div className="compact-list">
-            {booking.payments.map((item: any) => (
-              <div className="compact-list-item" key={item.id}>
-                <div>
-                  <strong>{item.provider} / {item.status}</strong>
-                  <span>{item.id}</span>
-                </div>
-                <div>
-                  <span>{formatMoney(item.amountPaise)}</span>
-                  <span>Created {formatDateTime(item.createdAt)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="detail-empty">{empty}</p>
-        )}
-        <DetailGrid
-          items={[
-            ['Payment ID', payment?.id],
-            ['Provider', payment?.provider],
-            ['Provider order ID', payment?.providerOrderId],
-            ['Provider payment ID', payment?.providerPaymentId],
-            ['Provider event ID', payment?.providerEventId],
-            ['Payment status', payment?.status],
-            ['Payment method/source', empty],
-            ['Payment amount', formatMoney(payment?.amountPaise)],
-            ['Payment created', formatDateTime(payment?.createdAt)],
-            ['Payment updated', formatDateTime(payment?.updatedAt)],
-          ]}
-        />
+        <h3>Customer</h3>
+        <DetailGrid items={[
+          ['Full name', booking.user?.name],
+          ['Phone', booking.user?.phoneE164],
+          ['Email', booking.user?.email],
+        ]} />
       </section>
 
       <section className="user-detail-section">
-        <h3>Pricing Breakdown</h3>
-        <DetailGrid
-          items={[
-            ['Base price', formatMoney(booking.subtotalPaise)],
-            ['Discount', `-${formatMoney(booking.discountPaise)}`],
-            ['Slot price', formatMoney(slot?.pricePaise)],
-            ['User Platform Fee (excl. GST)', platformFee == null ? empty : formatMoney(platformFee)],
-            ['GST on User Platform Fee', platformFeeGst == null ? empty : formatMoney(platformFeeGst)],
-            ['Total', formatMoney(booking.totalPaise)],
-            ['Paid', formatMoney(payment?.amountPaise)],
-            ['Refunded', formatMoney(totalRefunded)],
-            ['Coupon code', coupon?.code],
-            ['Coupon ID', coupon?.id],
-            ['Coupon percent off', coupon?.percentOff],
-            ['Coupon amount off', coupon?.amountOffPaise ? formatMoney(coupon.amountOffPaise) : empty],
-          ]}
-        />
+        <h3>Pricing breakdown</h3>
+        <DetailGrid items={[
+          ['Base price', booking.subtotalPaise != null ? formatMoney(booking.subtotalPaise) : null],
+          ['Coupon', coupon?.code],
+          ['Discount', Number(booking.discountPaise) > 0 ? '-' + formatMoney(booking.discountPaise) : null],
+          ['Platform fee (excl. GST)', platformFee != null ? formatMoney(platformFee) : null],
+          ['GST on platform fee', platformFeeGst != null ? formatMoney(platformFeeGst) : null],
+          ['Refunded', totalRefunded > 0 ? formatMoney(totalRefunded) : null],
+        ]} />
       </section>
 
+      {booking.payments?.length > 0 && (
+        <section className="user-detail-section">
+          <h3>Payment details</h3>
+          {booking.payments.map((item: any) => (
+            <DetailGrid key={item.id} items={[
+              ['Payment provider', item.provider],
+              ['Payment amount', item.amountPaise != null ? formatMoney(item.amountPaise) : null],
+              ['Transaction ID', item.providerPaymentId],
+              ['Order reference', item.providerOrderId],
+              ['Payment created (IST)', formatDateTime(item.createdAt)],
+              ['Status', booking.payments.length > 1 ? item.status : null],
+            ]} />
+          ))}
+        </section>
+      )}
+
+      {(booking.status !== 'COMPLETED' || booking.refunds?.length > 0 || cancelEvent) && (
       <section className="user-detail-section">
-        <h3>Refund / Cancellation Information</h3>
-        <DetailGrid
-          items={[
-            ['Cancellation reason', cancelEvent?.metadata?.reason],
-            ['Cancelled by ID', cancelEvent?.actorId],
-            ['Cancelled at', formatDateTime(cancelEvent?.createdAt)],
-            ['Refund amount', formatMoney(totalRefunded)],
-            ['Refund tracked', formatMoney(totalTrackedRefunds)],
-            ['Refundable remaining', formatMoney(refundableAmount)],
-            ['Refund count', booking.refunds?.length ?? 0],
-            ['Refund eligibility', empty],
-          ]}
-        />
+        <h3>Cancellation and refunds</h3>
+        <DetailGrid items={[
+          ['Cancellation reason', cancelEvent?.metadata?.reason],
+          ['Cancelled at (IST)', formatDateTime(cancelEvent?.createdAt)],
+        ]} />
         {booking.status !== 'CANCELLED' && booking.status !== 'COMPLETED' && (
           <div className="refund-manager section-offset">
             <h4>Cancel booking using the standard policy</h4>
@@ -698,8 +626,7 @@ function BookingDetailsPanel({
               <div className="compact-list-item" key={refund.id}>
                 <div>
                   <strong>{refund.status}</strong>
-                  <span>{refund.id}</span>
-                  <span>Reference: {refund.providerRef || empty}</span>
+                  {refund.providerRef && <span>Reference: {refund.providerRef}</span>}
                 </div>
                 <div>
                   <span>{formatMoney(refund.amountPaise)}</span>
@@ -710,28 +637,10 @@ function BookingDetailsPanel({
           </div>
         )}
       </section>
+      )}
 
       <section className="user-detail-section">
-        <h3>Request / Device Information</h3>
-        <DetailGrid
-          items={[
-            ['IP address', booking.requestMetadata?.ip],
-            ['User agent', booking.requestMetadata?.userAgent],
-            ['Device ID', booking.requestMetadata?.deviceId],
-            ['Platform', booking.requestMetadata?.platform],
-            ['App version', booking.requestMetadata?.appVersion],
-            ['Request ID', booking.requestMetadata?.requestId],
-            ['Session reference', booking.requestMetadata?.sessionId],
-            ['Source app', empty],
-          ]}
-        />
-        <p className="detail-empty section-offset">
-          IP/device/request metadata is not currently stored for bookings in this schema.
-        </p>
-      </section>
-
-      <section className="user-detail-section">
-        <h3>Booking Timeline</h3>
+        <h3>Booking timeline (IST)</h3>
         <Timeline booking={booking} />
       </section>
     </div>
@@ -749,11 +658,11 @@ function Timeline({ booking }: { booking: any }) {
     })),
     ...(booking.auditEvents || []).map((event: any) => ({
       id: event.id,
-      label: event.action,
+      label: event.action.replace(/_/g, ' '),
       at: event.createdAt,
-      meta: event.actorId ? `Actor ${event.actorId}` : undefined,
+
     })),
-  ].filter((item) => item.at);
+  ].filter((item) => item.at).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
 
   if (items.length === 0) return <p className="detail-empty">{empty}</p>;
 
@@ -774,6 +683,7 @@ function Timeline({ booking }: { booking: any }) {
 }
 
 function SummaryCard({ label, value }: { label: string; value: string | number }) {
+  if (value == null || value === empty) return null;
   return (
     <div className="user-summary-card">
       <span>{value}</span>
@@ -783,12 +693,15 @@ function SummaryCard({ label, value }: { label: string; value: string | number }
 }
 
 function DetailGrid({ items }: { items: Array<[string, unknown]> }) {
+  const visible = items.filter(([, value]) =>
+    value != null && !['', empty, '—'].includes(String(value).trim()));
+  if (!visible.length) return null;
   return (
     <div className="detail-grid">
-      {items.map(([label, value]) => (
+      {visible.map(([label, value]) => (
         <div className="detail-field" key={label}>
           <span>{label}</span>
-          <strong>{value === null || value === undefined || value === '' ? empty : String(value)}</strong>
+          <strong>{String(value)}</strong>
         </div>
       ))}
     </div>

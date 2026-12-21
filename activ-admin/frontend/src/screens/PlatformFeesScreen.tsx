@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AdminApi } from "../apiClient";
 
 import "./PlatformFeesScreen.css";
+import { FeeCalendar } from "./FeeCalendar";
 
 const unwrap = (response: any) =>
   response?.data?.data ?? response?.data ?? response;
@@ -287,15 +288,7 @@ export default function PlatformFeesScreen() {
                   onChange={(e) => setRate(e.target.value)}
                 />
               </label>
-              <label>
-                Effective from{" "}
-                <input
-                  className="input-control"
-                  type="datetime-local"
-                  value={effectiveFrom}
-                  onChange={(e) => setEffectiveFrom(e.target.value)}
-                />
-              </label>
+              <FeeCalendar value={effectiveFrom} onChange={setEffectiveFrom} />
               <label>
                 Reason for change{" "}
                 <input

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AdminApi } from '../apiClient';
+import { platformFeeGstPaise } from '../utils/platformFeeGst';
 import { formatIndiaDate, formatIndiaDateTime as dateTime } from '../utils/indiaDate';
 
-const money = (p: { amountPaise: string; currency?: string }) =>
+const money = (p: { amountPaise: string | number; currency?: string }) =>
   (Number(p.amountPaise) / 100).toLocaleString('en-IN', { style: 'currency', currency: p.currency || 'INR' });
 const label = (value?: string) => value?.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 
@@ -156,7 +157,10 @@ function PaymentDetails({ payment: p }: { payment: any }) {
     : p.method === 'netbanking' ? 'Net banking' : label(p.method) || 'Unavailable';
   const snapshot = b.financialSnapshot || {};
   const financial = snapshot.financial || {};
-  const gst = snapshot.gst || {};
+  const gst = platformFeeGstPaise(snapshot);
+  const fee = financial.customerPlatformFee?.amountPaise;
+  const subtotal = financial.slotAmountPaise ?? snapshot.subtotal;
+  const amount = (amountPaise: number) => money({ amountPaise, currency: p.currency });
   return (
     <>
       <header className="booking-detail-header">
@@ -174,8 +178,10 @@ function PaymentDetails({ payment: p }: { payment: any }) {
         ['Booking status', label(b.status)], ['Session starts', dateTime(b.startsAt)],
       ]} />
       <Fields title="Financial breakdown" rows={[
-        ['User Platform Fee (excl. GST)', financial.customerPlatformFee?.amountPaise == null ? 'Unavailable' : money({ amountPaise: financial.customerPlatformFee.amountPaise, currency: p.currency })],
-        ['GST on User Platform Fee', gst.customerPlatformFee?.totalPaise == null ? 'Unavailable' : money({ amountPaise: gst.customerPlatformFee.totalPaise, currency: p.currency })],
+        ...(subtotal != null ? [['Booking amount', amount(subtotal)] as [string, string]] : []),
+        ...(snapshot.discount > 0 ? [['Discount', amount(-snapshot.discount)] as [string, string]] : []),
+        ['User Platform Fee (excl. GST)', fee == null ? 'Not recorded' : amount(fee)],
+        ['GST on User Platform Fee', gst == null ? 'Not recorded' : amount(gst)],
         ['Total customer payment', money(p)],
       ]} />
       {p.allocations.length === 0 && <section className="user-detail-section"><h3>Partner payout</h3><p>No payout allocation recorded for this booking.</p></section>}

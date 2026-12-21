@@ -11,7 +11,7 @@ const indiaDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 
-function csvCell(value?: string | null) {
+export function csvCell(value?: string | null) {
   const text = value ?? '';
   // Keep spreadsheet formulas inert and international phone numbers as text.
   const prefix = /^\s*[=+@-]/.test(text) ? "'" : '';
