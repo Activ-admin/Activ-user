@@ -17,16 +17,21 @@ export class PlatformFeesService {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(100, Math.max(1, query.limit ?? 20));
     const search = query.search?.trim();
-    const where: Prisma.VenueWhereInput = search
-      ? {
-          OR: [
-            { name: { contains: search, mode: "insensitive" } },
-            { publicReference: { contains: search, mode: "insensitive" } },
-            { cityCode: { contains: search, mode: "insensitive" } },
-            { partner: { legalName: { contains: search, mode: "insensitive" } } },
-          ],
-        }
-      : {};
+    const where: Prisma.VenueWhereInput = {
+      status: "PUBLISHED",
+      bookingAccept: true,
+      activities: {
+        some: { status: "APPROVED", activity: { status: "PUBLISHED" } },
+      },
+    };
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: "insensitive" } },
+        { publicReference: { contains: search, mode: "insensitive" } },
+        { cityCode: { contains: search, mode: "insensitive" } },
+        { partner: { legalName: { contains: search, mode: "insensitive" } } },
+      ];
+    }
     const [venues, total] = await Promise.all([
       this.prisma.venue.findMany({
         where,

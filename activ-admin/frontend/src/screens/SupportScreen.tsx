@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { AdminApi, type SupportTicket, type TicketStatus } from '../apiClient';
 import { formatIndiaDate, formatIndiaDateTime } from '../utils/indiaDate';
 
@@ -14,23 +14,16 @@ function StatusBadge({ status }: { status: TicketStatus }) {
   return <span className="badge" style={{ background: color, color: '#050603', whiteSpace: 'nowrap' }}>{label}</span>;
 }
 
-function TicketDialog({ id, close, saved }: {
+function TicketDetails({ id, close, saved }: {
   id: string;
   close: () => void;
   saved: (ticket: SupportTicket) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [ticket, setTicket] = useState<SupportTicket>();
   const [status, setStatus] = useState<TicketStatus>('OPEN');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -59,14 +52,8 @@ function TicketDialog({ id, close, saved }: {
   }
 
   return (
-    <dialog ref={dialog} className="user-detail-modal glass-card ticket-dialog" aria-label="Support ticket details"
-      onCancel={event => { event.preventDefault(); if (!saving) close(); }}
-      onClick={event => {
-        if (saving || event.target !== event.currentTarget) return;
-        const box = event.currentTarget.getBoundingClientRect();
-        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) close();
-      }}>
-      <button className="user-modal-close" disabled={saving} onClick={close} aria-label="Close ticket details">×</button>
+    <section className="glass-card ticket-details" aria-label="Support ticket details">
+      <button autoFocus className="btn" disabled={saving} onClick={close}>Back to tickets</button>
       {ticket ? (
         <>
           <header className="booking-detail-header">
@@ -83,7 +70,7 @@ function TicketDialog({ id, close, saved }: {
               {[
                 ['Customer', ticket.user.name], ['Phone', ticket.user.phoneE164],
                 ['Email', ticket.user.email], ['Booking code', ticket.booking?.publicCode ?? 'No linked booking'],
-                ['Booking status', ticket.booking?.status?.replace(/_/g, ' ')],
+                ['Booking status', ticket.booking ? ticket.booking.status?.replace(/_/g, ' ') : 'Not applicable'],
                 ['Last updated', formatIndiaDateTime(ticket.updatedAt)], ['Ticket ID', ticket.id], ['User ID', ticket.user.id],
               ].map(([name, value]) => (
                 <div className="detail-field" key={name}><span>{name}</span><strong>{value || '—'}</strong></div>
@@ -106,7 +93,7 @@ function TicketDialog({ id, close, saved }: {
         </>
       ) : !error && <p role="status">Loading ticket…</p>}
       {error && <p role="alert">{error} {!ticket && <button className="btn" onClick={() => setRetry(n => n + 1)}>Retry</button>}</p>}
-    </dialog>
+    </section>
   );
 }
 
@@ -134,6 +121,14 @@ export default function SupportScreen() {
     return () => { active = false; };
   }, [page, refresh]);
 
+  if (selected) {
+    return <TicketDetails id={selected} close={() => setSelected(null)} saved={ticket => {
+      setTickets(rows => rows.map(row => row.id === ticket.id ? ticket : row));
+      setNotice('Ticket updated to ' + statuses[ticket.status][0] + '.');
+      setSelected(null);
+    }} />;
+  }
+
   return (
     <div>
       <div className="page-header">
@@ -155,7 +150,7 @@ export default function SupportScreen() {
             <tbody>
               {tickets.map(t => (
                 <tr key={t.id} className="clickable-row" onClick={() => { setNotice(''); setSelected(t.id); }}>
-                  <td><button className="ticket-subject" aria-haspopup="dialog">{t.subject}</button></td>
+                  <td><button className="ticket-subject">{t.subject}</button></td>
                   <td>{t.user.name || t.user.phoneE164 || t.user.email || '—'}</td>
                   <td>{t.booking?.publicCode || '—'}</td>
                   <td><StatusBadge status={t.status} /></td>
@@ -170,11 +165,7 @@ export default function SupportScreen() {
         <button className="btn" disabled={loading || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button>
         <button className="btn" disabled={loading || failed || page * 15 >= total} onClick={() => setPage(p => p + 1)}>Next</button>
       </div>
-      {selected && <TicketDialog key={selected} id={selected} close={() => setSelected(null)} saved={ticket => {
-        setTickets(rows => rows.map(row => row.id === ticket.id ? ticket : row));
-        setNotice('Ticket updated to ' + statuses[ticket.status][0] + '.');
-        setSelected(null);
-      }} />}
+
     </div>
   );
 }

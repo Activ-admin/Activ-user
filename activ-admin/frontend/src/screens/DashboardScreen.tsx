@@ -81,7 +81,6 @@ const getTokenEmail = () => {
 export default function DashboardScreen() {
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState<DashboardState>(emptyDashboard);
-  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -185,21 +184,9 @@ export default function DashboardScreen() {
 
   if (loading) return <div className="loading-state">Loading dashboard...</div>;
 
-  const exportRevenue = async (format: 'xlsx' | 'csv') => {
+  const exportRevenue = () => {
     if (!dashboard.revenueData.length) {
       setError('No revenue data is available to export for the last 30 days.');
-      return;
-    }
-    if (format === 'xlsx') {
-      setExporting(true);
-      try {
-        const { revenueWorkbook } = await import('../utils/revenueWorkbook');
-        await revenueWorkbook(dashboard.revenueData).toFile('revenue.xlsx');
-      } catch {
-        setError('Excel export failed. Please retry or download the CSV.');
-      } finally {
-        setExporting(false);
-      }
       return;
     }
     const csv = [
@@ -223,12 +210,7 @@ export default function DashboardScreen() {
           <h1 className="page-title">Dashboard</h1>
           <p>Business overview</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="btn" onClick={() => exportRevenue('csv')}>Export CSV</button>
-          <button type="button" className="btn btn-primary" disabled={exporting} onClick={() => exportRevenue('xlsx')}>
-            {exporting ? 'Exporting…' : 'Export Excel'}
-          </button>
-        </div>
+        <button type="button" className="btn btn-primary" onClick={exportRevenue}>Export CSV</button>
       </div>
 
       {error && <div className="dashboard-error">{error}</div>}

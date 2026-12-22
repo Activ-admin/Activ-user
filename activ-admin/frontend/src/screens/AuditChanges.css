@@ -1,6 +1,24 @@
-.audit-changes { width: 100%; min-width: 0; table-layout: fixed; }
+.audit-changes {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border: 1px solid var(--card-border);
+}
+.audit-changes thead th {
+  background: rgba(181, 255, 0, 0.09);
+  color: var(--primary);
+}
+.audit-changes thead th:first-child { width: 30%; }
+.audit-changes tr > * + * { border-left: 1px solid var(--card-border); }
+.audit-changes tbody tr > :is(th, td) {
+  border-bottom: 1px solid rgba(181, 255, 0, 0.22);
+}
+.audit-changes tbody td {
+  color: #f5f7ef;
+  font-variant-numeric: tabular-nums;
+}
 .audit-changes :is(th, td) {
-  padding: 12px;
+  padding: 11px 16px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   vertical-align: top;
@@ -8,7 +26,7 @@
   text-align: left;
 }
 .audit-changes tbody th {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.025);
   color: var(--text-muted);
   font-size: 14px;
   text-transform: none;
@@ -19,5 +37,6 @@
   background: rgba(181,255,0,.06);
 }
 @media (max-width: 600px) {
-  .audit-changes :is(th, td) { padding: 8px 4px; font-size: 12px; }
+  .audit-changes thead th:first-child { width: 33%; }
+  .audit-changes tr :is(th, td) { padding: 8px 6px; font-size: 12px; }
 }

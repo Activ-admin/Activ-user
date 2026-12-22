@@ -299,6 +299,8 @@ export default function AuditLogsScreen() {
               width: '100%',
               maxWidth: '920px', overflowWrap: 'anywhere',
               maxHeight: '85vh',
+              scrollbarWidth: 'thin',
+              scrollbarColor: 'var(--primary) transparent',
               overflowY: 'auto',
               padding: '24px',
             }}

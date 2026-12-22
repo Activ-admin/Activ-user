@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import {
   ApprovalStatus,
+  CatalogueStatus,
   Prisma,
   PublishStatus,
   SlotStatus,
@@ -89,6 +90,12 @@ export class AdminVenuesService {
     if (params.scope === "live") {
       where.status = PublishStatus.PUBLISHED;
       where.bookingAccept = true;
+      where.activities = {
+        some: {
+          status: ApprovalStatus.APPROVED,
+          activity: { status: CatalogueStatus.PUBLISHED },
+        },
+      };
     }
     if (params.cityCode) where.cityCode = params.cityCode;
     if (params.search)

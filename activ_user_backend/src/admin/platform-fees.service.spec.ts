@@ -2,6 +2,20 @@ import { FinancialPolicyScope, FinancialPolicyType } from "@prisma/client";
 import { PlatformFeesService } from "./platform-fees.service";
 
 describe("PlatformFeesService", () => {
+  it.each([undefined, "Indore"])("lists and counts only live venues with search %s", async (search) => {
+    const venue = { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) };
+    const service = new PlatformFeesService({ venue } as any, {} as any);
+    await service.list({ search, page: 1, limit: 20 });
+    const where = venue.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({
+      status: "PUBLISHED",
+      bookingAccept: true,
+      activities: { some: { status: "APPROVED", activity: { status: "PUBLISHED" } } },
+    });
+    if (search) expect(where.OR).toContainEqual({ cityCode: { contains: search, mode: "insensitive" } });
+    expect(venue.count).toHaveBeenCalledWith({ where });
+  });
+
   const venue = {
     id: "00000000-0000-4000-8000-000000000001",
     name: "Venue A",

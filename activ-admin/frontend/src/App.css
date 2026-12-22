@@ -1136,16 +1136,10 @@ textarea.input-control {
   overflow-wrap: anywhere;
 }
 .ticket-subject:hover { color: var(--primary); }
-dialog.ticket-dialog {
-  position: fixed;
-  margin: auto;
-  color: inherit;
-  width: min(800px, calc(100% - 32px));
-  overflow-wrap: anywhere;
-}
-.ticket-dialog::backdrop { background: rgba(0,0,0,.62); backdrop-filter: blur(8px); }
-.ticket-dialog .user-detail-section { margin-top: 18px; }
-.ticket-dialog [role="alert"] { color: var(--danger); margin-top: 12px; }
+.ticket-details { padding: clamp(16px, 3vw, 32px); overflow-wrap: anywhere; }
+.ticket-details .booking-detail-header { margin-top: 18px; padding-right: 0; flex-wrap: wrap; }
+.ticket-details .user-detail-section { margin-top: 18px; }
+.ticket-details [role="alert"] { color: var(--danger); margin-top: 12px; }
 .ticket-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ticket-actions select { flex: 1 1 180px; color-scheme: dark; }
 .ticket-actions option { background: #141810; color: white; }
