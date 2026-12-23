@@ -417,9 +417,20 @@ export const AdminApi = {
   }
 };
 
+const toArray = <T>(res: unknown, key?: string): T[] => {
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === 'object') {
+    const obj = res as Record<string, unknown>;
+    if (key && Array.isArray(obj[key])) return obj[key] as T[];
+    if (Array.isArray(obj.items)) return obj.items as T[];
+    if (Array.isArray(obj.data)) return obj.data as T[];
+  }
+  return [];
+};
+
 export const WebsiteAdminApi = {
-  getContacts: () => websiteRequest<WebsiteContact[]>('/contacts'),
-  getFaqs: () => websiteRequest<WebsiteFaq[]>('/faqs'),
+  getContacts: () => websiteRequest<unknown>('/contacts').then((res) => toArray<WebsiteContact>(res, 'contacts')),
+  getFaqs: () => websiteRequest<unknown>('/faqs').then((res) => toArray<WebsiteFaq>(res, 'faqs')),
   createFaq: (faq: Omit<WebsiteFaq, 'id'>) => websiteRequest<WebsiteFaq>('/faqs', {
     method: 'POST',
     body: JSON.stringify(faq),
