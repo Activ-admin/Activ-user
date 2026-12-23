@@ -6,7 +6,7 @@ export default async function handler(req, res) {
     : (req.query?.path || '');
   const rawPath = fromUrl && !fromUrl.includes('[...path]') ? fromUrl : fromQuery;
   const query = search && !search.startsWith('path=') ? `?${search}` : '';
-  const targetUrl = `http://103.192.199.156:8080/api/${rawPath}${query}`;
+  const targetUrl = `http://103.192.199.156:8080/api/api/${rawPath}${query}`;
 
   const headers = {
     'Content-Type': req.headers['content-type'] || 'application/json',
