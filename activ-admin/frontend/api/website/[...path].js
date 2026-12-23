@@ -1,7 +1,11 @@
 export default async function handler(req, res) {
   const [pathname, search] = (req.url || '').split('?');
-  const rawPath = pathname.replace(/^\/api\/website\/?/, '');
-  const query = search ? `?${search}` : '';
+  const fromUrl = pathname.replace(/^\/api\/website\/?/, '');
+  const fromQuery = Array.isArray(req.query?.path)
+    ? req.query.path.join('/')
+    : (req.query?.path || '');
+  const rawPath = fromUrl && !fromUrl.includes('[...path]') ? fromUrl : fromQuery;
+  const query = search && !search.startsWith('path=') ? `?${search}` : '';
   const targetUrl = `http://103.192.199.156:8080/api/${rawPath}${query}`;
 
   const headers = {
