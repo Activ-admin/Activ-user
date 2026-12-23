@@ -29,10 +29,15 @@ class SelectedCourtItem extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AppText.medium(courtName, color: AppColors.textPrimary),
-              const SizedBox(height: 2),
-              AppText(
-                '$type  |  $format',
-                color: AppColors.textGrey),
+              if ([type.trim(), format.trim()].any((s) => s.isNotEmpty)) ...[
+                const SizedBox(height: 2),
+                AppText(
+                  [type.trim(), format.trim()]
+                      .where((s) => s.isNotEmpty)
+                      .join('  |  '),
+                  color: AppColors.textGrey,
+                ),
+              ],
             ]),
           AppText.bold(
             formatInr(price),

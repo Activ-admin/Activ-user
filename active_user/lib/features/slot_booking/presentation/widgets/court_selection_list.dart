@@ -31,7 +31,8 @@ class CourtSelectionList extends StatelessWidget {
         const SizedBox(height: 40),
 
         SubSectionHeader(
-          title: '$resourceLabelPlural Available : ${availableCourts.length}',
+          title:
+              '$resourceLabelPlural Available : ${availableCourts.length.toString().padLeft(2, '0')}',
         ),
         const SizedBox(height: 16),
         ListView.separated(
@@ -90,13 +91,19 @@ class CourtSelectionList extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           AppText(
-                            '${court.availableQuantity} available${court.venueType.isEmpty ? '' : '  |  ${court.venueType}'}',
+                            [court.venueType, court.turfType]
+                                    .where((s) => s.trim().isNotEmpty)
+                                    .isNotEmpty
+                                ? [court.venueType, court.turfType]
+                                    .where((s) => s.trim().isNotEmpty)
+                                    .join('  |  ')
+                                : '${court.availableQuantity} available',
                             color: AppColors.grey99,
                             maxLines: 2,
                           ),
                           const SizedBox(height: 2),
                           AppText.medium(
-                            '₹${court.price.toInt()}',
+                            '₹${court.price.toInt()} Onwards',
                             color: AppColors.yellowColorLight,
                           ),
                         ],

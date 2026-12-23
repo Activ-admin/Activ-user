@@ -688,8 +688,9 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           (court) => SelectedCourtItem(
             courtName: court.name,
             type: court.venueType,
-            format:
-                '${bookState.playerCount} spots • ${bookState.resourceQuantity} ${bookState.resourceQuantity == 1 ? bookController.resourceLabelSingular : bookController.resourceLabel}',
+            format: court.turfType.isNotEmpty
+                ? court.turfType
+                : '${bookState.playerCount} spots • ${bookState.resourceQuantity} ${bookState.resourceQuantity == 1 ? bookController.resourceLabelSingular : bookController.resourceLabel}',
             price: court.price,
           ),
         )

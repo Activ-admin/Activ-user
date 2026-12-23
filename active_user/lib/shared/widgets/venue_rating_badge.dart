@@ -83,17 +83,6 @@ class VenueRatingBadge extends StatelessWidget {
                     ],
                   ),
                 ),
-                // Bottom Black Block: "Google"
-                Container(
-                  height: 20,
-                  color: AppColors.surface,
-                  alignment: Alignment.center,
-                  child: AppText.medium(
-                    'Google',
-                    fontSize: 10,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
               ],
             ),
           ),

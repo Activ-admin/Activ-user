@@ -236,24 +236,6 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
   List<Widget> _buildVenueDetailSections(VenueDetailsModel venue) {
     final sections = <Widget>[];
 
-    if (venue.description.isNotEmpty) {
-      sections.add(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SubSectionHeader(title: 'About'),
-            const SizedBox(height: 16),
-            AppText.small(
-              venue.description,
-              color: AppColors.greyBorder,
-              fontSize: 16,
-              height: 1.4,
-            ),
-          ],
-        ),
-      );
-    }
-
     if (venue.activities.isNotEmpty) {
       sections.add(
         VenueActivityList(
@@ -427,16 +409,14 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
                           _openInMaps();
                         },
                       ),
-                      const SizedBox(height: 12),
-                      AppText.small(
-                        _availableSlots == 0
-                            ? 'No slots available today'
-                            : '$_availableSlots slots available today',
-                        color: _availableSlots == 0
-                            ? AppColors.grey99
-                            : AppColors.primary,
-                        fontSize: 14,
-                      ),
+                      if (_availableSlots > 0) ...[
+                        const SizedBox(height: 12),
+                        AppText.small(
+                          '$_availableSlots slots available today',
+                          color: AppColors.primary,
+                          fontSize: 14,
+                        ),
+                      ],
                       ..._buildVenueDetailSections(venue),
                     ],
                   ),

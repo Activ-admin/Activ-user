@@ -63,7 +63,7 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
               right: 0,
               height: expandedHeight,
               child: Opacity(
-                opacity: 1.0 - collapsePercent,
+                opacity: (1.0 - collapsePercent * 2).clamp(0.0, 1.0),
                 child: IgnorePointer(
                   ignoring: collapsePercent > 0.5,
                   child: Padding(
@@ -90,7 +90,7 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
               right: 0,
               height: collapsedHeight,
               child: Opacity(
-                opacity: collapsePercent,
+                opacity: ((collapsePercent - 0.5) * 2).clamp(0.0, 1.0),
                 child: IgnorePointer(
                   ignoring: collapsePercent < 0.5,
                   child: Container(

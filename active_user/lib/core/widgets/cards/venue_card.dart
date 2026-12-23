@@ -24,16 +24,6 @@ String venueCardDistanceText(
   double? userLat,
   double? userLon,
 }) {
-  final raw = venue['distanceKm'] ?? venue['distance'];
-  if (raw != null && raw.toString().trim().isNotEmpty) {
-    if (raw.toString().toLowerCase().contains('km')) return raw.toString();
-    final distance = num.tryParse(raw.toString());
-    if (distance == null) return raw.toString();
-    final formatted = distance
-        .toStringAsFixed(2)
-        .replaceFirst(RegExp(r'\.?0+$'), '');
-    return '$formatted km';
-  }
   final vLat = double.tryParse(venue['latitude']?.toString() ?? '');
   final vLon = double.tryParse(venue['longitude']?.toString() ?? '');
   final selected = SharedPrefService.selectedLocation;
@@ -50,6 +40,16 @@ String venueCardDistanceText(
             math.sin(dLon / 2);
     final km = earthRadiusKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
     final formatted = km
+        .toStringAsFixed(1)
+        .replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$formatted km';
+  }
+  final raw = venue['distanceKm'] ?? venue['distance'];
+  if (raw != null && raw.toString().trim().isNotEmpty) {
+    if (raw.toString().toLowerCase().contains('km')) return raw.toString();
+    final distance = num.tryParse(raw.toString());
+    if (distance == null) return raw.toString();
+    final formatted = distance
         .toStringAsFixed(1)
         .replaceFirst(RegExp(r'\.?0+$'), '');
     return '$formatted km';
@@ -323,12 +323,14 @@ class _VenueCardState extends ConsumerState<VenueCard> {
                   ? null
                   : 0, // Fill if unavailable, otherwise bottom-aligned
               height: widget.isAvailable ? 155 : null,
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black],
+              child: IgnorePointer(
+                child: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black],
+                    ),
                   ),
                 ),
               ),
@@ -398,7 +400,8 @@ class _VenueCardState extends ConsumerState<VenueCard> {
               left: 12,
               right: 12,
               bottom: 8,
-              child: Column(
+              child: IgnorePointer(
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_cardImages.length > 1) ...[
@@ -524,6 +527,7 @@ class _VenueCardState extends ConsumerState<VenueCard> {
                   ),
                 ],
               ),
+            ),
             ),
           ],
         ),

@@ -50,19 +50,24 @@ class AppOfferCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // The % icon inside a black circle
-                Container(
+                // The % icon inside a scalloped black badge
+                SizedBox(
                   width: 44,
                   height: 44,
-                  decoration: const BoxDecoration(
-                    color: AppColors.black,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: AppText.bold(
-                    '%',
-                    color: AppColors.primary,
-                    fontSize: 24,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      const Icon(
+                        Icons.verified,
+                        color: AppColors.black,
+                        size: 44,
+                      ),
+                      AppText.bold(
+                        '%',
+                        color: AppColors.primary,
+                        fontSize: 18,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 12),

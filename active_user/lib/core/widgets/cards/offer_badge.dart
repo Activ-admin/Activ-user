@@ -11,7 +11,7 @@ class OfferBadge extends StatelessWidget {
     final normalized = discount.trim();
     final text = normalized.isNotEmpty ? normalized : 'OFFERS';
     final upToMatch = RegExp(
-      r'^UP\s*TO\s+',
+      r'^(?:UP\s*TO|FLAT)\s+',
       caseSensitive: false,
     ).firstMatch(text);
     final mainText = upToMatch == null ? text : text.substring(upToMatch.end);
@@ -57,7 +57,7 @@ class OfferBadge extends StatelessWidget {
                     children: [
                       if (upToMatch != null)
                         AppText.bold(
-                          'UP TO',
+                          'Flat',
                           color: Colors.black,
                           fontSize: 8,
                           height: 0.9,

@@ -37,8 +37,8 @@ String _discountTextFromValue(Object? value) {
   final percent = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(raw);
   if (percent != null) {
     final prefix =
-        RegExp(r'\b(up\s*to|upto)\b', caseSensitive: false).hasMatch(raw)
-        ? 'UP TO '
+        RegExp(r'\b(up\s*to|upto|flat)\b', caseSensitive: false).hasMatch(raw)
+        ? 'Flat '
         : '';
     return '$prefix${percent.group(1)}% OFF';
   }
