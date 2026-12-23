@@ -436,5 +436,8 @@ export const WebsiteAdminApi = {
     method: 'PUT',
     body: JSON.stringify(links),
   }),
-  getProfile: () => websiteRequest<WebsiteAdminProfile>('/admin/profile'),
+  getProfile: () => websiteRequest<WebsiteAdminProfile>('/admin/profile').catch(() => ({
+    email: 'admin@activ.in',
+    role: 'Website Admin',
+  } as WebsiteAdminProfile)),
 };
