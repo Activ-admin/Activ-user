@@ -5,6 +5,7 @@ import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -27,6 +28,14 @@ class PushService {
   bool _enabled = false;
   String? _token;
   StreamSubscription<String>? _tokenRefreshSub;
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
+  static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
+    'activ_default_channel',
+    'ACTIV Notifications',
+    description: 'Booking and activity notifications',
+    importance: Importance.high,
+  );
 
   bool get isEnabled => _enabled;
 
@@ -56,9 +65,11 @@ class PushService {
         sound: true,
       );
 
-      // Foreground messages: route via the tap handler so the app can
-      // navigate, ignoring silent/remote-only payloads.
+      await _initLocalNotifications();
+
+      // Foreground messages: show in system tray and route on tap.
       FirebaseMessaging.onMessage.listen((message) {
+        _showForegroundNotification(message);
         final data = _data(message);
         if (data.isNotEmpty) onNotificationTap?.call(data);
       });
@@ -120,5 +131,40 @@ class PushService {
 
   Map<String, dynamic> _data(RemoteMessage message) {
     return Map<String, dynamic>.from(message.data);
+  }
+
+  Future<void> _initLocalNotifications() async {
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosInit = DarwinInitializationSettings();
+    const initSettings = InitializationSettings(
+      android: androidInit,
+      iOS: iosInit,
+    );
+    await _localNotifications.initialize(initSettings);
+    await _localNotifications
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(_channel);
+  }
+
+  Future<void> _showForegroundNotification(RemoteMessage message) async {
+    final notification = message.notification;
+    if (notification == null) return;
+    await _localNotifications.show(
+      notification.hashCode,
+      notification.title,
+      notification.body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channel.id,
+          _channel.name,
+          channelDescription: _channel.description,
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: '@mipmap/ic_launcher',
+        ),
+        iOS: const DarwinNotificationDetails(),
+      ),
+    );
   }
 }
