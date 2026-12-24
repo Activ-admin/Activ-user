@@ -44,28 +44,9 @@ class _OtpInputFieldState extends State<OtpInputField> {
 
     return Stack(
       children: [
-        // Hidden text field for keyboard capture
-        Opacity(
-          opacity: 0,
-          child: SizedBox(
-            width: 1,
-            height: 1,
-            child: TextField(
-              controller: widget.controller,
-              focusNode: widget.focusNode,
-              keyboardType: TextInputType.number,
-              maxLength: widget.length,
-              decoration: const InputDecoration(
-                counterText: '',
-                border: InputBorder.none,
-                filled: false,
-              ),
-            ),
-          ),
-        ),
-
         // OTP Boxes Row
         GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: () {
             widget.focusNode.requestFocus();
           },
@@ -97,6 +78,25 @@ class _OtpInputFieldState extends State<OtpInputField> {
                 ),
               );
             }),
+          ),
+        ),
+        Positioned.fill(
+          child: TextField(
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: widget.length,
+            showCursor: false,
+            enableInteractiveSelection: false,
+            style: const TextStyle(color: Colors.transparent, fontSize: 1),
+            decoration: const InputDecoration(
+              counterText: '',
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              filled: false,
+            ),
           ),
         ),
       ],
