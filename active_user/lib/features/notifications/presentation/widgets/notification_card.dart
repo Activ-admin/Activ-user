@@ -76,6 +76,14 @@ class NotificationCard extends StatelessWidget {
           } else {
             iconAsset = AppAssets.notifyRefundInitiated;
           }
+        } else if (notification.title.toLowerCase().contains('verified') ||
+            notification.title.toLowerCase().contains('approved') ||
+            notification.title.toLowerCase().contains('confirmed')) {
+          iconAsset = AppAssets.notifyBookingConfirmed;
+        } else if (notification.title.toLowerCase().contains('submitted') ||
+            notification.title.toLowerCase().contains('welcome') ||
+            notification.title.toLowerCase().contains('reschedule')) {
+          iconAsset = AppAssets.notifyVenueRescheduled;
         } else {
           iconAsset = AppAssets.notifyBell;
         }
@@ -120,18 +128,6 @@ class NotificationCard extends StatelessWidget {
                             color: AppColors.textPrimary,
                           ),
                         ),
-                        if (!notification.isRead) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            margin: const EdgeInsets.only(top: 4),
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: AppColors.primary,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ],
                         const SizedBox(width: 8),
                         AppText.small(
                           _formatTime(notification.timestamp),

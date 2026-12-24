@@ -289,7 +289,12 @@ class VenueActivity {
       sportCode: VenueDetailsModel._string(json['sportCode']),
       iconAsset: VenueDetailsModel._string(json['iconAsset']),
       iconUrl: VenueDetailsModel._string(json['iconUrl']),
-      variations: VenueDetailsModel._stringList(json['variations']),
+      variations: VenueDetailsModel._stringList(
+        json['variations'] ??
+            json['turfTypes'] ??
+            json['courtTypes'] ??
+            json['subActivities'],
+      ),
       maxDiscountPercent: VenueDetailsModel._int(json['maxDiscountPercent']),
     );
   }

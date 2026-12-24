@@ -13,13 +13,11 @@ import 'package:activ_user_app/features/venue_details/presentation/widgets/venue
 import 'package:activ_user_app/features/venue_details/presentation/widgets/venue_amenities_section.dart';
 import 'package:activ_user_app/features/venue_details/presentation/widgets/venue_rules_section.dart';
 import 'package:activ_user_app/features/venue_details/presentation/widgets/venue_expandable_section.dart';
-import 'package:activ_user_app/core/widgets/common/sub_section_header.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:activ_user_app/core/widgets/buttons/animated_bookmark_button.dart';
 import 'package:activ_user_app/features/venue_details/presentation/widgets/share/venue_share_bottom_sheet.dart';
 import 'package:activ_user_app/core/services/share_service.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
-import 'package:activ_user_app/features/slot_booking/data/models/booking_models.dart';
 
 const _fixedVenueRules = [
   'Non Marking Shoes only allowed, Outside shoes not allowed.',
@@ -73,7 +71,6 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
   VenueDetailsModel? _venueDetails;
   bool _isLoading = true;
   String? _error;
-  int _availableSlots = 0;
 
   @override
   void initState() {
@@ -128,17 +125,11 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
 
   Future<void> _loadAvailability(String venueId) async {
     try {
-      final availability = await ActivApiClient.instance.getAvailability(
+      await ActivApiClient.instance.getAvailability(
         venueId,
         date: DateTime.now().toIso8601String().substring(0, 10),
       );
       if (!mounted) return;
-      setState(() {
-        _availableSlots = countBookableSlotTimes(
-          availability['items'] as List? ?? const [],
-          DateTime.now(),
-        );
-      });
     } catch (_) {
       // Slot availability is secondary; keep the venue page usable.
     }
@@ -409,14 +400,6 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
                           _openInMaps();
                         },
                       ),
-                      if (_availableSlots > 0) ...[
-                        const SizedBox(height: 12),
-                        AppText.small(
-                          '$_availableSlots slots available today',
-                          color: AppColors.primary,
-                          fontSize: 14,
-                        ),
-                      ],
                       ..._buildVenueDetailSections(venue),
                     ],
                   ),

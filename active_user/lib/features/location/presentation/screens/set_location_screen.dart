@@ -41,16 +41,6 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
   void initState() {
     super.initState();
     unawaited(_loadOperatingCities());
-    unawaited(_loadSavedCityAreas());
-  }
-
-  Future<void> _loadSavedCityAreas() async {
-    final saved = SharedPrefService.selectedLocation;
-    if (!mounted || saved == null) return;
-    final cityName = saved.city?.trim() ?? '';
-    if (cityName.isNotEmpty) {
-      await _loadPopularAreasForCity(cityName);
-    }
   }
 
   Future<void> _loadPopularAreasForCity(String cityName) async {
@@ -60,7 +50,10 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
       _showAllAreas = false;
     });
     try {
-      final areas = await LocationSearchService.instance.searchPlaces(cityName);
+      final queryCity = cityName.split(',').first.trim();
+      final areas = await LocationSearchService.instance.searchPlaces(
+        queryCity.isNotEmpty ? queryCity : cityName,
+      );
       if (!mounted) return;
       setState(() {
         _popularAreas = areas;
@@ -125,8 +118,19 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
         query,
       );
       if (!mounted || version != _searchVersion) return;
+      final operatingNames = _operatingCities
+          .map((c) => _operatingCityTitle(c).trim().toLowerCase())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      final filtered = operatingNames.isEmpty
+          ? const <PlaceSuggestion>[]
+          : suggestions.where((s) {
+              final haystack =
+                  '${s.mainText} ${s.secondaryText}'.toLowerCase();
+              return operatingNames.any((city) => haystack.contains(city));
+            }).toList();
       setState(() {
-        _suggestions = suggestions;
+        _suggestions = filtered;
         _isSearching = false;
       });
     } catch (_) {
@@ -360,11 +364,118 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                   child: AppText(_searchError!, color: AppColors.grey99),
                 )
               else if (_suggestions.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 24),
-                  child: AppText(
-                    'No locations found',
-                    color: AppColors.grey99,
+                Padding(
+                  padding: const EdgeInsets.only(top: 40),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 170,
+                        height: 170,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              width: 170,
+                              height: 170,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppColors.primary.withValues(alpha: 0.2),
+                                  width: 1,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 120,
+                              height: 120,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppColors.primary.withValues(alpha: 0.45),
+                                  width: 1.2,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 68,
+                              height: 68,
+                              decoration: const BoxDecoration(
+                                color: AppColors.primary,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.location_on,
+                                color: AppColors.black,
+                                size: 34,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 28),
+                      AppText.medium(
+                        'Out of Bonds',
+                        color: AppColors.textPrimary,
+                        fontSize: 16,
+                      ),
+                      const SizedBox(height: 8),
+                      AppText.bold(
+                        'We are not ACTIV here',
+                        color: AppColors.primary,
+                        fontSize: 22,
+                      ),
+                      const SizedBox(height: 8),
+                      AppText.small(
+                        'our team is working on this location',
+                        color: AppColors.grey99,
+                        fontSize: 13,
+                      ),
+                      const SizedBox(height: 28),
+                      ElevatedButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          _onSearchChanged('');
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.surface,
+                          foregroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 28,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(28),
+                          ),
+                        ),
+                        child: AppText.bold(
+                          'Use another location',
+                          color: AppColors.primary,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'We will notify you when ACTIV is available here.',
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'Notify me when available',
+                          style: TextStyle(
+                            color: AppColors.grey99,
+                            fontSize: 13,
+                            decoration: TextDecoration.underline,
+                            decorationColor: AppColors.grey99,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 )
               else

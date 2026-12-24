@@ -62,6 +62,14 @@ class AppOfferCard extends StatelessWidget {
                         color: AppColors.black,
                         size: 44,
                       ),
+                      Container(
+                        width: 26,
+                        height: 26,
+                        decoration: const BoxDecoration(
+                          color: AppColors.black,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
                       AppText.bold(
                         '%',
                         color: AppColors.primary,

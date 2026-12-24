@@ -48,25 +48,30 @@ class VenueActivityList extends StatelessWidget {
             }).toList(),
           ),
         ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: selectedActivity.variations.map((variation) {
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.blackColor2,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: AppText.medium(
-                variation,
-                color: AppColors.grey99,
-                fontSize: 14,
-              ),
-            );
-          }).toList(),
-        ),
+        if (selectedActivity.variations.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: selectedActivity.variations.map((variation) {
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.blackColor2,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: AppText.medium(
+                  variation,
+                  color: AppColors.grey99,
+                  fontSize: 14,
+                ),
+              );
+            }).toList(),
+          ),
+        ],
       ],
     );
   }

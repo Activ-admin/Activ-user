@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/features/notifications/domain/entities/notification_entity.dart';
 import 'package:activ_user_app/features/notifications/presentation/widgets/notification_card.dart';
+import 'package:activ_user_app/features/notifications/presentation/widgets/notification_empty_view.dart';
 
 class NotificationList extends StatefulWidget {
   final List<NotificationEntity> notifications;
@@ -51,15 +52,42 @@ class _NotificationListState extends State<NotificationList> {
     }
   }
 
+  bool _isPartnerNotification(NotificationEntity n) {
+    final text = '${n.title} ${n.body}'.toLowerCase();
+    return text.contains('partner') ||
+        text.contains('venue approved') ||
+        text.contains('business documents') ||
+        text.contains('documents submitted') ||
+        text.contains('onboarding');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final userNotifications =
+        widget.notifications.where((n) => !_isPartnerNotification(n)).toList();
+
+    if (userNotifications.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: widget.onRefresh,
+        color: AppColors.primary,
+        backgroundColor: const Color(0xFF1E1E1E),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [
+            SizedBox(height: 120),
+            NotificationEmptyView(),
+          ],
+        ),
+      );
+    }
+
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
       color: AppColors.primary,
       backgroundColor: const Color(0xFF1E1E1E),
       child: ListView.separated(
         controller: _scrollController,
-        itemCount: widget.notifications.length + (widget.isLoadingMore ? 1 : 0),
+        itemCount: userNotifications.length + (widget.isLoadingMore ? 1 : 0),
         padding: EdgeInsets.only(
           left: 16,
           right: 16,
@@ -68,7 +96,7 @@ class _NotificationListState extends State<NotificationList> {
         physics: const AlwaysScrollableScrollPhysics(),
         separatorBuilder: (context, index) => AppDivider(verticalPadding: 0),
         itemBuilder: (context, index) {
-          if (index == widget.notifications.length) {
+          if (index == userNotifications.length) {
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 40.0),
               child: Center(
@@ -79,7 +107,7 @@ class _NotificationListState extends State<NotificationList> {
               ),
             );
           }
-          final notification = widget.notifications[index];
+          final notification = userNotifications[index];
           return NotificationCard(
             notification: notification,
             onTap: () => widget.onNotificationTap(notification),

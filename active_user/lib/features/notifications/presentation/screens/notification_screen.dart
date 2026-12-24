@@ -102,8 +102,44 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
         return AppBackground(child: Scaffold(
           backgroundColor: Colors.transparent,
-          appBar: const AppHeader(
-            title: 'Notifications',
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(
+                Icons.arrow_back_ios_new,
+                color: Colors.white,
+                size: 20,
+              ),
+              onPressed: () => Navigator.pop(context),
+            ),
+            title: const Text(
+              'Notifications',
+              style: TextStyle(
+                color: Color(0xFFF6F6F6),
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            actions: [
+              if (state.notifications.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    final ids = state.notifications.map((e) => e.id).toList();
+                    for (final id in ids) {
+                      await _controller.deleteNotification(id);
+                    }
+                  },
+                  child: const Text(
+                    'Clear All',
+                    style: TextStyle(
+                      color: Color(0xFFCCFF00),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
           ),
           body: Builder(builder: (context) {
             if (state.isLoading) {

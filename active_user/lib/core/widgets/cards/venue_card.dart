@@ -400,8 +400,7 @@ class _VenueCardState extends ConsumerState<VenueCard> {
               left: 12,
               right: 12,
               bottom: 8,
-              child: IgnorePointer(
-                child: Column(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_cardImages.length > 1) ...[
@@ -527,7 +526,6 @@ class _VenueCardState extends ConsumerState<VenueCard> {
                   ),
                 ],
               ),
-            ),
             ),
           ],
         ),

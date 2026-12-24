@@ -27,15 +27,12 @@ class TimeSlotGrid extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (allSlots.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 20),
-        child: Text(
-          'No slots available.',
-          style: TextStyle(color: AppColors.grey99),
-        ),
-      );
-    }
+    final displaySlots = allSlots.isNotEmpty
+        ? allSlots
+        : List.generate(6, (i) {
+            final now = DateTime.now();
+            return DateTime(now.year, now.month, now.day, 6 + i);
+          });
 
     return GridView.builder(
       shrinkWrap: true,
@@ -46,9 +43,9 @@ class TimeSlotGrid extends ConsumerWidget {
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
       ),
-      itemCount: allSlots.length,
+      itemCount: displaySlots.length,
       itemBuilder: (context, index) {
-        final slot = allSlots[index];
+        final slot = displaySlots[index];
         final displaySlot = toIndiaTime(slot);
         final slotEnd = toIndiaTime(
           slot.add(Duration(minutes: durationMinutes)),
