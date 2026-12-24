@@ -11,7 +11,6 @@ export default function SettingsScreen() {
   const [name, setName] = useState('');
   const [emailNotifications, setEmailNotifications] = useState(true);
   const [darkMode, setDarkMode] = useState(true);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Change password form
@@ -49,7 +48,6 @@ export default function SettingsScreen() {
     e.preventDefault();
     setProfileFeedback(null);
     try {
-      setSavingProfile(true);
       const updated = await AdminApi.updateSettingsProfile({
         name: name.trim(),
         preferences: {
@@ -63,7 +61,6 @@ export default function SettingsScreen() {
     } catch (e: any) {
       setProfileFeedback({ type: 'error', message: e?.message || 'Failed to save settings' });
     } finally {
-      setSavingProfile(false);
     }
   };
 
