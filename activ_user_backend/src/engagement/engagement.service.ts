@@ -133,22 +133,33 @@ export class EngagementService {
       where: { userId },
       orderBy: { createdAt: "desc" },
       include: {
-        venue: {
-          select: { id: true, name: true, city: true },
+        booking: {
+          select: {
+            slot: {
+              select: {
+                venue: {
+                  select: { id: true, name: true, city: true },
+                },
+              },
+            },
+          },
         },
       },
     });
     return {
-      items: items.map((r) => ({
-        id: r.id,
-        rating: r.rating,
-        body: r.body ?? "",
-        comment: r.body ?? "",
-        createdAt: r.createdAt,
-        venueId: r.venueId,
-        venueName: r.venue?.name ?? "ACTIV Venue",
-        venue: r.venue,
-      })),
+      items: items.map((r) => {
+        const venue = r.booking?.slot?.venue;
+        return {
+          id: r.id,
+          rating: r.rating,
+          body: r.body ?? "",
+          comment: r.body ?? "",
+          createdAt: r.createdAt,
+          venueId: venue?.id ?? null,
+          venueName: venue?.name ?? "ACTIV Venue",
+          venue,
+        };
+      }),
     };
   }
 
