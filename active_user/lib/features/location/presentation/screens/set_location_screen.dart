@@ -118,19 +118,20 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
         query,
       );
       if (!mounted || version != _searchVersion) return;
-      final operatingNames = _operatingCities
-          .map((c) => _operatingCityTitle(c).trim().toLowerCase())
-          .where((n) => n.isNotEmpty)
-          .toList();
-      final filtered = operatingNames.isEmpty
-          ? const <PlaceSuggestion>[]
-          : suggestions.where((s) {
-              final haystack =
-                  '${s.mainText} ${s.secondaryText}'.toLowerCase();
-              return operatingNames.any((city) => haystack.contains(city));
-            }).toList();
+      final q = query.toLowerCase();
+      final matchedCities = suggestions.isNotEmpty
+          ? suggestions
+          : _operatingCities
+              .where((c) => _operatingCityTitle(c).toLowerCase().contains(q))
+              .map((c) => PlaceSuggestion(
+                    placeId: c['cityCode']?.toString() ?? _operatingCityTitle(c),
+                    mainText: _operatingCityTitle(c),
+                    secondaryText: '',
+                    raw: c,
+                  ))
+              .toList();
       setState(() {
-        _suggestions = filtered;
+        _suggestions = matchedCities;
         _isSearching = false;
       });
     } catch (_) {
@@ -227,7 +228,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     }
   }
 
-  bool get _isTyping => _searchController.text.trim().isNotEmpty;
+  bool get _isTyping => _searchController.text.trim().length >= 2;
 
   String _operatingCityTitle(Map<String, dynamic> city) {
     final name = city['city']?.toString() ?? '';
@@ -363,7 +364,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                   padding: const EdgeInsets.only(top: 24),
                   child: AppText(_searchError!, color: AppColors.grey99),
                 )
-              else if (_suggestions.isEmpty)
+              else if (_suggestions.isEmpty && _searchController.text.trim().length >= 2)
                 Padding(
                   padding: const EdgeInsets.only(top: 40),
                   child: Column(

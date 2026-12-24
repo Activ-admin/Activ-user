@@ -58,7 +58,9 @@ class _NotificationListState extends State<NotificationList> {
         text.contains('venue approved') ||
         text.contains('business documents') ||
         text.contains('documents submitted') ||
-        text.contains('onboarding');
+        text.contains('onboarding') ||
+        text.contains('slots updated') ||
+        text.contains('activity updated');
   }
 
   @override
