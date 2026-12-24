@@ -182,9 +182,10 @@ class BookSlotController extends Notifier<BookSlotState> {
       if (loadVersion != _loadVersion) return;
       final duration = _slotDurationMinutes(parsed);
       final slotActivityNames = _activityNamesForSlots(parsed);
-      final effectiveActivityNames = slotActivityNames.isNotEmpty
-          ? slotActivityNames
-          : state.activityNames;
+      final effectiveActivityNames = {
+        ...state.activityNames,
+        ...slotActivityNames,
+      }.toList();
       final selectedActivity =
           effectiveActivityNames.contains(state.selectedActivity)
           ? state.selectedActivity

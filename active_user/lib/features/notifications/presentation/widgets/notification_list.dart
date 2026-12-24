@@ -52,21 +52,19 @@ class _NotificationListState extends State<NotificationList> {
     }
   }
 
-  bool _isPartnerNotification(NotificationEntity n) {
-    final text = '${n.title} ${n.body}'.toLowerCase();
-    return text.contains('partner') ||
-        text.contains('venue approved') ||
-        text.contains('business documents') ||
-        text.contains('documents submitted') ||
-        text.contains('onboarding') ||
-        text.contains('slots updated') ||
-        text.contains('activity updated');
+  bool _isUserNotification(NotificationEntity n) {
+    final title = n.title.toLowerCase();
+    return title.contains('booking') ||
+        title.contains('offer') ||
+        title.contains('payment') ||
+        title.contains('refund') ||
+        title.contains('reschedule');
   }
 
   @override
   Widget build(BuildContext context) {
     final userNotifications =
-        widget.notifications.where((n) => !_isPartnerNotification(n)).toList();
+        widget.notifications.where(_isUserNotification).toList();
 
     if (userNotifications.isEmpty) {
       return RefreshIndicator(

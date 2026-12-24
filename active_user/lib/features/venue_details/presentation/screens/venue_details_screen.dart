@@ -69,6 +69,7 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
   bool _isSaved = false;
   String? _selectedActivityId;
   VenueDetailsModel? _venueDetails;
+  List<VenueOffer> _globalOffers = const [];
   bool _isLoading = true;
   String? _error;
 
@@ -104,6 +105,7 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
       });
       unawaited(_loadAvailability(venueId));
       unawaited(_loadSavedState(venue.id));
+      unawaited(_loadGlobalOffers());
     } on ActivApiException catch (error) {
       if (mounted) {
         setState(() {
@@ -121,6 +123,31 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
         });
       }
     }
+  }
+
+  Future<void> _loadGlobalOffers() async {
+    try {
+      final coupons = await ActivApiClient.instance.getCoupons();
+      if (!mounted) return;
+      final parsed = coupons
+          .whereType<Map>()
+          .map((c) {
+            final map = Map<String, dynamic>.from(c);
+            return VenueOffer(
+              id: map['id']?.toString() ?? '',
+              title: map['code']?.toString() ??
+                  map['title']?.toString() ??
+                  'OFFER',
+              description: map['description']?.toString() ?? '',
+              activityName: map['tag']?.toString() ?? 'All',
+            );
+          })
+          .where((o) => o.title.isNotEmpty)
+          .toList();
+      if (parsed.isNotEmpty) {
+        setState(() => _globalOffers = parsed);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadAvailability(String venueId) async {
@@ -241,8 +268,10 @@ class _VenueDetailsScreenState extends State<VenueDetailsScreen> {
       );
     }
 
-    if (venue.offers.isNotEmpty) {
-      sections.add(VenueOfferList(offers: venue.offers));
+    final displayOffers =
+        venue.offers.isNotEmpty ? venue.offers : _globalOffers;
+    if (displayOffers.isNotEmpty) {
+      sections.add(VenueOfferList(offers: displayOffers));
     }
 
     if (venue.amenities.isNotEmpty) {

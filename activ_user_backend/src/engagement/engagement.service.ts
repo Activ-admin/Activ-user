@@ -128,6 +128,30 @@ export class EngagementService {
     return { removed: true };
   }
 
+  async getMyReviews(userId: string) {
+    const items = await this.prisma.review.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        venue: {
+          select: { id: true, name: true, city: true },
+        },
+      },
+    });
+    return {
+      items: items.map((r) => ({
+        id: r.id,
+        rating: r.rating,
+        body: r.body ?? "",
+        comment: r.body ?? "",
+        createdAt: r.createdAt,
+        venueId: r.venueId,
+        venueName: r.venue?.name ?? "ACTIV Venue",
+        venue: r.venue,
+      })),
+    };
+  }
+
   async createReview(
     userId: string,
     bookingId: string,

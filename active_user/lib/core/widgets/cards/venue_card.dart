@@ -195,6 +195,12 @@ class _VenueCardState extends ConsumerState<VenueCard> {
       addUrl(act['coverImageUrl']?.toString());
     }
     if (result.isEmpty) return const [''];
+    if (result.length < 3) {
+      final base = List<String>.from(result);
+      while (result.length < 3) {
+        result.add(base[result.length % base.length]);
+      }
+    }
     return result.take(3).toList(growable: false);
   }
 

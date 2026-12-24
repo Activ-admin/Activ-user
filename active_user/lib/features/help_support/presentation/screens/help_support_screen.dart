@@ -159,9 +159,10 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24.0),
           child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const SizedBox(height: 64),
-              const AppSvg(AppAssets.success, width: 132, height: 132),
+              const Spacer(),
+              const AppSvg(AppAssets.success, width: 170, height: 170),
               const SizedBox(height: 32),
               AppText.bold(
                 'Message Sent!',

@@ -27,22 +27,35 @@ class PromoBannerCard extends StatelessWidget {
         gradientColors ??
         const [AppColors.deepBlueGradient, AppColors.purpleGradient];
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: width ?? math.min(341.0, MediaQuery.of(context).size.width - 32),
-        height: 74,
-        margin: const EdgeInsets.only(right: 12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          gradient: LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: colors,
-          ),
+    return Container(
+      width: width ?? math.min(341.0, MediaQuery.of(context).size.width - 32),
+      height: 74,
+      margin: const EdgeInsets.only(right: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: colors,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-        child: Row(
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          splashColor: Colors.black26,
+          highlightColor: Colors.black12,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            child: Row(
           children: [
             // Left Graphic Illustration (56x56)
             if (image != null)
@@ -82,6 +95,8 @@ class PromoBannerCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
+    ),
     );
   }
 }

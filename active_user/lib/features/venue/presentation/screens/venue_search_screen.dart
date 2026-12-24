@@ -88,10 +88,6 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
 
     _allVenues = [];
     _loadVenues(refreshSports: true);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _searchFocusNode.requestFocus();
-    });
   }
 
   Future<void> _loadVenues({required bool refreshSports}) async {
@@ -328,7 +324,7 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
                     searchBar: AppSearchBar(
                       controller: _searchController,
                       focusNode: _searchFocusNode,
-                      autofocus: true,
+                      autofocus: false,
                       hintText: 'Search for Gym',
                       onChanged: (value) {
                         setState(() => _searchQuery = value);

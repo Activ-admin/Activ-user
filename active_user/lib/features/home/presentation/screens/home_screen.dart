@@ -317,7 +317,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ..addAll(mapped.take(5));
     _trendingVenues
       ..clear()
-      ..addAll(mapped.length > 1 ? mapped.skip(1) : mapped);
+      ..addAll(mapped);
   }
 
   double _distanceValue(Map<String, dynamic> venue) {

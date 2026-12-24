@@ -210,15 +210,6 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
 
                       const AppDivider(),
 
-                      BookingDurationSelector(
-                        durations:
-                            controller.availableDurationsForSelection.isEmpty
-                            ? [state.selectedDurationMinutes]
-                            : controller.availableDurationsForSelection,
-                        selectedDuration: state.selectedDurationMinutes,
-                        onDurationSelected: controller.selectDuration,
-                      ),
-
                       const SizedBox(height: 16),
                     ],
 

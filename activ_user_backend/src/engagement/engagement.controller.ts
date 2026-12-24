@@ -51,6 +51,11 @@ export class EngagementController {
     return this.engagement.getSavedVenues(user.id);
   }
 
+  @Get("me/reviews")
+  getMyReviews(@CurrentUser() user: AuthenticatedUser) {
+    return this.engagement.getMyReviews(user.id);
+  }
+
   @Put("me/saved-venues/:venueId")
   save(
     @CurrentUser() user: AuthenticatedUser,
