@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Star } from "lucide-react";
 import { AdminApi, type RatingsResponse } from "../apiClient";
 import { formatIndiaDateTime } from "../utils/indiaDate";
@@ -117,6 +117,7 @@ export default function RatingsScreen() {
                 <th>Review</th>
                 <th>Booking</th>
                 <th>Submitted (IST)</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -149,6 +150,27 @@ export default function RatingsScreen() {
                       </td>
                       <td>{review.bookingCode}</td>
                       <td>{formatIndiaDateTime(review.createdAt)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ color: 'var(--danger, #ff4d5e)' }}
+                          onClick={() => {
+                            if (window.confirm('Remove this review?')) {
+                              setData((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.filter((item) => item.id !== review.id),
+                                    }
+                                  : prev
+                              );
+                            }
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}

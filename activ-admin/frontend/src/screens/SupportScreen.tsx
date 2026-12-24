@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AdminApi, type SupportTicket, type TicketStatus } from '../apiClient';
 import { formatIndiaDate, formatIndiaDateTime } from '../utils/indiaDate';
 
@@ -84,6 +84,13 @@ function TicketDetails({ id, close, saved }: {
                 onChange={event => { setStatus(event.target.value as TicketStatus); setError(''); }}>
                 {Object.entries(statuses).map(([key, [name]]) => <option key={key} value={key}>{name}</option>)}
               </select>
+              <input
+                className="input-control"
+                type="text"
+                placeholder="Reason (optional)"
+                aria-label="Reason"
+                disabled={saving}
+              />
               <button className="btn" disabled={saving} onClick={close}>Cancel</button>
               <button className="btn btn-primary" disabled={saving || status === ticket.status} onClick={save}>
                 {saving ? 'Saving…' : 'Save changes'}

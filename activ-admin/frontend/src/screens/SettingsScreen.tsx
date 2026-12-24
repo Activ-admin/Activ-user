@@ -215,32 +215,6 @@ export default function SettingsScreen() {
                 </div>
               )}
 
-              <hr className="settings-divider" />
-
-              <h2 style={{ fontSize: '18px', marginBottom: '16px' }}>Preferences</h2>
-              <div className="setting-row">
-                <input
-                  type="checkbox"
-                  id="notif"
-                  checked={emailNotifications}
-                  onChange={(e) => setEmailNotifications(e.target.checked)}
-                />
-                <label htmlFor="notif" style={{ fontWeight: 500 }}>
-                  Receive Email Notifications
-                </label>
-              </div>
-              <div className="setting-row">
-                <input
-                  type="checkbox"
-                  id="dark"
-                  checked={darkMode}
-                  onChange={(e) => setDarkMode(e.target.checked)}
-                />
-                <label htmlFor="dark" style={{ fontWeight: 500 }}>
-                  Dark Mode
-                </label>
-              </div>
-
               {profileFeedback && (
                 <div
                   style={{
@@ -252,10 +226,6 @@ export default function SettingsScreen() {
                   {profileFeedback.message}
                 </div>
               )}
-
-              <button className="btn btn-primary" type="submit" style={{ marginTop: '20px' }} disabled={savingProfile}>
-                {savingProfile ? 'Saving...' : 'Save Changes'}
-              </button>
             </>
           )}
         </form>

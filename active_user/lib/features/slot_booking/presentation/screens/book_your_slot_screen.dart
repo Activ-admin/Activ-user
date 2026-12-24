@@ -7,7 +7,6 @@ import 'package:activ_user_app/features/slot_booking/presentation/controllers/bo
 import 'package:activ_user_app/features/slot_booking/data/models/booking_models.dart';
 import 'package:activ_user_app/features/venue/presentation/widgets/filters/date_filter_list.dart';
 import 'package:activ_user_app/features/slot_booking/presentation/widgets/booking_activity_selector.dart';
-import 'package:activ_user_app/features/slot_booking/presentation/widgets/booking_duration_selector.dart';
 import 'package:activ_user_app/features/slot_booking/presentation/widgets/venue_type_selector.dart';
 import 'package:activ_user_app/features/slot_booking/presentation/widgets/slot_period_tabs.dart';
 import 'package:activ_user_app/features/slot_booking/presentation/widgets/time_slot_grid.dart';

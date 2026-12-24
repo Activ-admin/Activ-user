@@ -1,5 +1,9 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');
 
+input[type="date"] {
+  color-scheme: dark;
+}
+
 :root {
   --primary: #b5ff00;
   --primary-hover: #d8ff56;

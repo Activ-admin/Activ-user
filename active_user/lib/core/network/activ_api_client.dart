@@ -938,7 +938,7 @@ class ActivApiClient {
     if (_useMockAppData) {
       return _mockData(MockActivData.reviewHistory);
     }
-    return _list(await _sendCachedGet('/me/reviews'));
+    return _list(await _send('GET', '/me/reviews'));
   }
 
   Future<Map<String, dynamic>> editReview(

@@ -48,6 +48,32 @@ export default function PaymentsScreen() {
           <h1 className="page-title">Payments</h1>
           <p style={{ color: 'var(--text-muted)' }}>{total} total payments</p>
         </div>
+        <button
+          className="btn btn-primary"
+          disabled={loading || payments.length === 0}
+          onClick={() => {
+            const rows = [
+              ['Booking Code', 'Provider ID', 'Amount (INR)', 'Status', 'Date'],
+              ...payments.map(p => [
+                p.booking.publicCode,
+                p.providerPaymentId || '',
+                (parseInt(p.amountPaise) / 100).toFixed(2),
+                p.status,
+                formatIndiaDate(p.createdAt),
+              ]),
+            ];
+            const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `payments-page-${page}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Export CSV
+        </button>
       </div>
 
       <div className="glass-card table-wrapper">
