@@ -24,12 +24,7 @@ class SetLocationScreen extends StatefulWidget {
 
 class _SetLocationScreenState extends State<SetLocationScreen> {
   final TextEditingController _searchController = TextEditingController();
-  Timer? _debounce;
-  int _searchVersion = 0;
   bool _isFetchingLocation = false;
-  bool _isSearching = false;
-  String? _searchError;
-  List<PlaceSuggestion> _suggestions = const [];
   List<Map<String, dynamic>> _operatingCities = const [];
   bool _isLoadingCities = true;
   String? _selectedCityName;
@@ -43,17 +38,94 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     unawaited(_loadOperatingCities());
   }
 
-  Future<void> _loadPopularAreasForCity(String cityName) async {
+  Future<void> _loadPopularAreasForCity(Map<String, dynamic> city) async {
+    final cityName = _operatingCityTitle(city);
     setState(() {
       _selectedCityName = cityName;
       _isLoadingAreas = true;
       _showAllAreas = false;
+      _searchController.clear();
     });
     try {
-      final queryCity = cityName.split(',').first.trim();
-      final areas = await LocationSearchService.instance.searchPlaces(
-        queryCity.isNotEmpty ? queryCity : cityName,
-      );
+      final cityCode = city['cityCode']?.toString();
+      if (cityCode == null || cityCode.isEmpty) {
+        throw StateError('City code is missing');
+      }
+      final venues = <Map<String, dynamic>>[];
+      var page = 1;
+      var total = 0;
+      do {
+        final result = await ActivApiClient.instance.getVenues(
+          cityCode: cityCode,
+          page: page,
+          limit: 100,
+        );
+        final pageItems = (result['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((venue) => Map<String, dynamic>.from(venue))
+            .toList();
+        venues.addAll(pageItems);
+        total = (result['pagination']?['total'] as num?)?.toInt() ?? venues.length;
+        if (pageItems.isEmpty) break;
+        page++;
+      } while (venues.length < total);
+      final byArea = <String, List<Map<String, dynamic>>>{};
+      for (var start = 0; start < venues.length; start += 8) {
+        final batch = venues.skip(start).take(8).toList();
+        final resolvedAreas = await Future.wait(batch.map((venue) async {
+          final latitude = double.tryParse(venue['latitude']?.toString() ?? '');
+          final longitude = double.tryParse(venue['longitude']?.toString() ?? '');
+          if (latitude != null && longitude != null) {
+            try {
+              final location = await LocationSearchService.instance
+                  .reverseGeocode(latitude, longitude);
+              final locality = location.locality?.trim() ?? '';
+              if (locality.isNotEmpty &&
+                  locality.toLowerCase() !=
+                      (city['city']?.toString() ?? '').toLowerCase()) {
+                return (venue: venue, area: locality);
+              }
+            } catch (_) {}
+          }
+          return (venue: venue, area: _venueAreaFromAddress(venue, city));
+        }));
+        for (final result in resolvedAreas) {
+          if (result.area.isEmpty) continue;
+          byArea.putIfAbsent(result.area, () => []).add(result.venue);
+        }
+      }
+      final areas = byArea.entries.map((entry) {
+        final venuesInArea = entry.value;
+        final latitude = venuesInArea
+            .map((venue) =>
+                double.tryParse(venue['latitude']?.toString() ?? ''))
+            .whereType<double>()
+            .toList();
+        final longitude = venuesInArea
+            .map((venue) =>
+                double.tryParse(venue['longitude']?.toString() ?? ''))
+            .whereType<double>()
+            .toList();
+        return PlaceSuggestion(
+          placeId: '${cityCode}_${entry.key}',
+          mainText: entry.key,
+          secondaryText: cityName,
+          latitude: latitude.isEmpty
+              ? double.tryParse(city['latitude']?.toString() ?? '')
+              : latitude.reduce((a, b) => a + b) / latitude.length,
+          longitude: longitude.isEmpty
+              ? double.tryParse(city['longitude']?.toString() ?? '')
+              : longitude.reduce((a, b) => a + b) / longitude.length,
+          raw: {
+            'city': city['city'],
+            'state': city['state'],
+            'cityCode': cityCode,
+            'locality': entry.key,
+            'displayName': '${entry.key}, $cityName',
+          },
+        );
+      }).toList()
+        ..sort((a, b) => a.mainText.compareTo(b.mainText));
       if (!mounted) return;
       setState(() {
         _popularAreas = areas;
@@ -70,7 +142,6 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -91,58 +162,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     }
   }
 
-  void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    final query = value.trim();
-    if (query.length < 2) {
-      setState(() {
-        _suggestions = const [];
-        _isSearching = false;
-        _searchError = null;
-      });
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 400), () {
-      unawaited(_searchPlaces(query));
-    });
-  }
-
-  Future<void> _searchPlaces(String query) async {
-    final version = ++_searchVersion;
-    setState(() {
-      _isSearching = true;
-      _searchError = null;
-    });
-    try {
-      final suggestions = await LocationSearchService.instance.searchPlaces(
-        query,
-      );
-      if (!mounted || version != _searchVersion) return;
-      final q = query.toLowerCase();
-      final matchedCities = suggestions.isNotEmpty
-          ? suggestions
-          : _operatingCities
-              .where((c) => _operatingCityTitle(c).toLowerCase().contains(q))
-              .map((c) => PlaceSuggestion(
-                    placeId: c['cityCode']?.toString() ?? _operatingCityTitle(c),
-                    mainText: _operatingCityTitle(c),
-                    secondaryText: '',
-                    raw: c,
-                  ))
-              .toList();
-      setState(() {
-        _suggestions = matchedCities;
-        _isSearching = false;
-      });
-    } catch (_) {
-      if (!mounted || version != _searchVersion) return;
-      setState(() {
-        _suggestions = const [];
-        _isSearching = false;
-        _searchError = 'Unable to search locations';
-      });
-    }
-  }
+  void _onSearchChanged(String value) => setState(() {});
 
   Future<void> _selectLocation(SelectedLocation location) async {
     await SharedPrefService.setSelectedLocation(location);
@@ -228,7 +248,15 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     }
   }
 
-  bool get _isTyping => _searchController.text.trim().length >= 2;
+  bool get _isTyping => _searchController.text.trim().isNotEmpty;
+
+  List<Map<String, dynamic>> get _filteredCities {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return _operatingCities;
+    return _operatingCities
+        .where((city) => _operatingCityTitle(city).toLowerCase().contains(query))
+        .toList();
+  }
 
   String _operatingCityTitle(Map<String, dynamic> city) {
     final name = city['city']?.toString() ?? '';
@@ -237,6 +265,26 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
       if (name.isNotEmpty) name,
       if (state.isNotEmpty) state,
     ].join(', ');
+  }
+
+  String _venueAreaFromAddress(
+    Map<String, dynamic> venue,
+    Map<String, dynamic> city,
+  ) {
+    final addressLine2 = venue['addressLine2']?.toString().trim() ?? '';
+    if (addressLine2.isNotEmpty) return addressLine2;
+    final cityName = (city['city']?.toString() ?? '').toLowerCase();
+    final stateName = (city['state']?.toString() ?? '').toLowerCase();
+    final address = (venue['address'] ?? venue['addressLine1'])?.toString() ?? '';
+    return address
+            .split(',')
+            .map((part) => part.trim())
+            .firstWhere(
+              (part) => part.isNotEmpty &&
+                  part.toLowerCase() != cityName &&
+                  part.toLowerCase() != stateName,
+              orElse: () => '',
+            );
   }
 
   @override
@@ -263,8 +311,17 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
               ),
               const SizedBox(height: 32),
               if (_selectedCityName != null) ...[
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    _selectedCityName = null;
+                    _popularAreas = const [];
+                    _searchController.clear();
+                  }),
+                  icon: const Icon(Icons.arrow_back, color: AppColors.primary),
+                  label: const Text('All cities'),
+                ),
                 AppText.medium(
-                  'Popular areas in ${_selectedCityName!.toLowerCase()}',
+                  'Active venue areas in $_selectedCityName',
                   fontSize: 16,
                   color: AppColors.grey99,
                 ),
@@ -276,11 +333,11 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                       child: CircularProgressIndicator(color: AppColors.primary),
                     ),
                   )
-                else if (_popularAreas.isEmpty)
+                  else if (_popularAreas.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
                     child: AppText(
-                      'No popular areas found.',
+                      'No active venue areas found.',
                       color: AppColors.grey99,
                     ),
                   )
@@ -323,6 +380,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                 ],
                 const Divider(color: AppColors.lightGreyBorder, height: 24),
               ],
+              if (_selectedCityName == null) ...[
               AppText.medium(
                 'Cities We Operate In',
                 fontSize: 16,
@@ -339,32 +397,45 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                   color: AppColors.grey99,
                 )
               else
-                ..._operatingCities.map(
+                ..._filteredCities.map(
                   (city) => Padding(
                     padding: const EdgeInsets.only(bottom: 20.0),
                     child: LocationListItem(
                       title: _operatingCityTitle(city),
                       onTap: () {
-                        final cityName = _operatingCityTitle(city);
-                        unawaited(_loadPopularAreasForCity(cityName));
+                        unawaited(_loadPopularAreasForCity(city));
                       },
                     ),
                   ),
                 ),
-            ] else ...[
-              if (_isSearching)
-                const Padding(
-                  padding: EdgeInsets.only(top: 24),
-                  child: Center(
-                    child: CircularProgressIndicator(color: AppColors.primary),
-                  ),
-                )
-              else if (_searchError != null)
+              ],
+            ] else if (_selectedCityName != null) ...[
+              ..._popularAreas
+                  .where((area) => area.mainText
+                      .toLowerCase()
+                      .contains(_searchController.text.trim().toLowerCase()))
+                  .map((area) => Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: LocationListItem(
+                          title: area.mainText,
+                          onTap: () => _selectSuggestion(area),
+                        ),
+                      )),
+              if (!_isLoadingAreas &&
+                  !_popularAreas.any((area) => area.mainText
+                      .toLowerCase()
+                      .contains(_searchController.text.trim().toLowerCase())))
                 Padding(
-                  padding: const EdgeInsets.only(top: 24),
-                  child: AppText(_searchError!, color: AppColors.grey99),
-                )
-              else if (_suggestions.isEmpty && _searchController.text.trim().length >= 2)
+                  padding: const EdgeInsets.only(top: 40),
+                  child: Center(
+                    child: AppText.medium(
+                      'No ACTIV venues found in this area.',
+                      color: AppColors.grey99,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+            ] else if (_filteredCities.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 40),
                   child: Column(
@@ -416,19 +487,19 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                       ),
                       const SizedBox(height: 28),
                       AppText.medium(
-                        'Out of Bonds',
+                        'No ACTIV cities found',
                         color: AppColors.textPrimary,
                         fontSize: 16,
                       ),
                       const SizedBox(height: 8),
                       AppText.bold(
-                        'We are not ACTIV here',
+                        'Try another city',
                         color: AppColors.primary,
                         fontSize: 22,
                       ),
                       const SizedBox(height: 8),
                       AppText.small(
-                        'our team is working on this location',
+                        'We currently operate in the cities listed on this screen.',
                         color: AppColors.grey99,
                         fontSize: 13,
                       ),
@@ -436,7 +507,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                       ElevatedButton(
                         onPressed: () {
                           _searchController.clear();
-                          _onSearchChanged('');
+                          setState(() {});
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.surface,
@@ -456,59 +527,19 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      TextButton(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'We will notify you when ACTIV is available here.',
-                              ),
-                            ),
-                          );
-                        },
-                        child: const Text(
-                          'Notify me when available',
-                          style: TextStyle(
-                            color: AppColors.grey99,
-                            fontSize: 13,
-                            decoration: TextDecoration.underline,
-                            decorationColor: AppColors.grey99,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 )
               else
-                ..._suggestions.map(
-                  (suggestion) => Padding(
-                    padding: const EdgeInsets.only(bottom: 20.0),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(
-                        Icons.location_on_outlined,
-                        color: AppColors.yellowColorLight,
-                      ),
-                      title: AppText.small(
-                        suggestion.mainText,
-                        color: AppColors.textPrimary,
-                        fontSize: 18,
-                      ),
-                      subtitle: suggestion.secondaryText.isNotEmpty
-                          ? AppText(
-                              suggestion.secondaryText,
-                              color: AppColors.grey99,
-                            )
-                          : null,
-                      trailing: const Icon(
-                        Icons.chevron_right,
-                        color: AppColors.white,
-                      ),
-                      onTap: () => _selectSuggestion(suggestion),
+                ..._filteredCities.map(
+                  (city) => Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: LocationListItem(
+                      title: _operatingCityTitle(city),
+                      onTap: () => unawaited(_loadPopularAreasForCity(city)),
                     ),
                   ),
                 ),
-            ],
           ],
         ),
       ),

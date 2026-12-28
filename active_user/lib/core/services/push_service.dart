@@ -31,7 +31,7 @@ class PushService {
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
-    'activ_default_channel',
+    'activ_notifications',
     'ACTIV Notifications',
     description: 'Booking and activity notifications',
     importance: Importance.high,

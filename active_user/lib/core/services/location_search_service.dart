@@ -51,6 +51,7 @@ class LocationSearchService {
       state: suggestion.raw['state']?.toString(),
       country: suggestion.raw['country']?.toString(),
       countryCode: suggestion.raw['countryCode']?.toString(),
+      cityCode: suggestion.raw['cityCode']?.toString(),
       postalCode: suggestion.raw['postalCode']?.toString(),
       latitude: lat,
       longitude: lng,
