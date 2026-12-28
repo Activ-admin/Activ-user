@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 import 'package:activ_user_app/features/notifications/domain/entities/notification_entity.dart';
 import 'package:activ_user_app/features/notifications/domain/usecases/delete_notification_usecase.dart';
 import 'package:activ_user_app/features/notifications/domain/usecases/get_notifications_usecase.dart';
@@ -84,7 +85,7 @@ class NotificationController extends ValueNotifier<NotificationState> {
   }
 
   Map<String, List<NotificationEntity>> getGroupedNotifications() {
-    final now = DateTime.now();
+    final now = nowInIndia();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
     final sevenDaysAgo = today.subtract(const Duration(days: 7));

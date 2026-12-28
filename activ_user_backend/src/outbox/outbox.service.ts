@@ -195,7 +195,10 @@ export class OutboxService {
         where: { userId },
         select: { token: true },
       });
-      if (!devices.length) return;
+      if (!devices.length) {
+        this.logger.warn(`No registered push device for user ${userId}`);
+        return;
+      }
       for (const device of devices) {
         try {
           await this.push.send(device, message);

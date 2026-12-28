@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
@@ -10,13 +12,14 @@ Future<void> showConfirmationBottomSheet({
   required String description,
   required String primaryButtonTitle,
   required Color primaryButtonColor,
-  required VoidCallback onPrimaryButtonTap,
+  required FutureOr<void> Function() onPrimaryButtonTap,
 }) {
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (context) {
+      var isLoading = false;
       return Container(
         decoration: const BoxDecoration(
           color: AppColors.background,
@@ -58,11 +61,25 @@ Future<void> showConfirmationBottomSheet({
                   height: 1.5,
                 ),
                 const SizedBox(height: 40),
-                AppButton(
-                  title: primaryButtonTitle,
-                  backgroundColor: primaryButtonColor,
-                  textColor: AppColors.textPrimary,
-                  onTap: onPrimaryButtonTap,
+                StatefulBuilder(
+                  builder: (context, setSheetState) => AppButton(
+                    title: primaryButtonTitle,
+                    backgroundColor: primaryButtonColor,
+                    textColor: AppColors.textPrimary,
+                    isLoading: isLoading,
+                    onTap: isLoading
+                        ? null
+                        : () async {
+                            setSheetState(() => isLoading = true);
+                            try {
+                              await onPrimaryButtonTap();
+                            } finally {
+                              if (context.mounted) {
+                                setSheetState(() => isLoading = false);
+                              }
+                            }
+                          },
+                  ),
                 ),
                 const SizedBox(height: 16),
                 AppButton(

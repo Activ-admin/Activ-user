@@ -55,7 +55,10 @@ class PushService {
       }
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
-      await FirebaseMessaging.instance.requestPermission();
+      final permission = await FirebaseMessaging.instance.requestPermission();
+      if (permission.authorizationStatus == AuthorizationStatus.denied) {
+        debugPrint('ACTIV push notifications are disabled by device settings.');
+      }
       _enabled = true;
 
       await FirebaseMessaging.instance
@@ -79,21 +82,18 @@ class PushService {
       });
 
       await _tokenRefreshSub?.cancel();
-      _tokenRefreshSub =
-          FirebaseMessaging.instance.onRegistered.listen((newToken) async {
-        _token = newToken;
-        try {
-          await ActivApiClient.instance.registerDevice(
-            platform: Platform.isIOS ? 'ios' : 'android',
-            token: newToken,
-          );
-        } catch (_) {}
-      });
+      // The backend sends to FCM registration tokens. In firebase_messaging
+      // 17+, register()/onRegistered use the optional Firebase Installation ID
+      // mode, which is not enabled by this app's Android manifest.
+      _tokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen(
+        _registerToken,
+      );
 
       await _sync();
-    } catch (_) {
+    } catch (error) {
       // Firebase not configured (missing google-services.json / GoogleService-Info.plist)
       // or platform channel unavailable on this test build.
+      debugPrint('ACTIV push setup failed: $error');
       _enabled = false;
     }
   }
@@ -112,9 +112,22 @@ class PushService {
 
   Future<void> _sync() async {
     try {
-      await FirebaseMessaging.instance.register();
-    } catch (_) {
-      // Backend offline or session expired; token will sync on next app start.
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null) await _registerToken(token);
+    } catch (error) {
+      debugPrint('ACTIV could not fetch the FCM token: $error');
+    }
+  }
+
+  Future<void> _registerToken(String token) async {
+    _token = token;
+    try {
+      await ActivApiClient.instance.registerDevice(
+        platform: Platform.isIOS ? 'ios' : 'android',
+        token: token,
+      );
+    } catch (error) {
+      debugPrint('ACTIV could not register the push device: $error');
     }
   }
 

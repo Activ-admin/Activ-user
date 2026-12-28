@@ -3,6 +3,7 @@ import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:activ_user_app/features/notifications/domain/entities/notification_entity.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 
 class NotificationCard extends StatelessWidget {
   final NotificationEntity notification;
@@ -17,7 +18,7 @@ class NotificationCard extends StatelessWidget {
   });
 
   String _formatTime(DateTime time) {
-    final now = DateTime.now();
+    final now = nowInIndia();
     final today = DateTime(now.year, now.month, now.day);
     final date = DateTime(time.year, time.month, time.day);
     final diffDays = today.difference(date).inDays;

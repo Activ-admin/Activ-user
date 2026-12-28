@@ -21,7 +21,12 @@ export class PushNotificationService {
 
   constructor(config: ConfigService) {
     const raw = config.get<string>("FCM_SERVICE_ACCOUNT");
-    if (!raw) return;
+    if (!raw) {
+      this.logger.warn(
+        "FCM push notifications disabled: FCM_SERVICE_ACCOUNT is not configured",
+      );
+      return;
+    }
     const jsonText = /\.json$/i.test(raw) ? readFileSync(raw, "utf8") : raw;
     try {
       const parsed = JSON.parse(jsonText) as ServiceAccount;

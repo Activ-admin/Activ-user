@@ -26,6 +26,7 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
   bool _loading = true;
   String? _error;
   List<dynamic> _activities = [];
+  int _calendarRequestId = 0;
   final GlobalKey _shareBoundaryKey = GlobalKey();
 
   @override
@@ -35,19 +36,38 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
   }
 
   Future<void> _loadCalendar() async {
-    // For week view, load the whole week. For day view, load the whole month to easily switch days.
-    final startOfWeek = _selectedDate.subtract(Duration(days: _selectedDate.weekday % 7));
-    final from = DateTime(startOfWeek.year, startOfWeek.month, startOfWeek.day);
+    final requestId = ++_calendarRequestId;
+    final startOfWeek = _selectedDate.subtract(
+      Duration(days: _selectedDate.weekday - 1),
+    );
+    final from = _indiaDateBoundary(startOfWeek);
     final to = from.add(const Duration(days: 7));
     
     setState(() { _loading = true; _error = null; });
     try {
       final activities = await ActivApiClient.instance.getCalendar(from, to);
-      if (mounted) setState(() { _activities = activities; _loading = false; });
+      if (mounted && requestId == _calendarRequestId) {
+        setState(() { _activities = activities; _loading = false; });
+      }
     } on ActivApiException catch (error) {
-      if (mounted) setState(() { _error = error.message; _loading = false; });
+      if (mounted && requestId == _calendarRequestId) {
+        setState(() { _error = error.message; _loading = false; });
+      }
+    } catch (_) {
+      if (mounted && requestId == _calendarRequestId) {
+        setState(() {
+          _error = 'Unable to load calendar. Please try again.';
+          _loading = false;
+        });
+      }
     }
   }
+
+  DateTime _indiaDateBoundary(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day).subtract(indiaUtcOffset);
+
+  String _calendarDateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   void _showShareBottomSheet() {
     ShareActivityBottomSheet.show(
@@ -60,7 +80,9 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
   }
 
   Widget _buildShareContent() {
-    final startOfWeek = _selectedDate.subtract(Duration(days: _selectedDate.weekday % 7));
+    final startOfWeek = _selectedDate.subtract(
+      Duration(days: _selectedDate.weekday - 1),
+    );
     if (_isWeekView) {
       return ActivCalendarWeekView(
         weekStart: startOfWeek,
@@ -73,11 +95,7 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
       final dayActivities = _activities.where((act) {
         final starts = DateTime.tryParse('${act['startsAt']}');
         if (starts == null) return false;
-        final istStarts = toIndiaTime(starts);
-        final istSelected = toIndiaTime(_selectedDate);
-        return istStarts.year == istSelected.year &&
-            istStarts.month == istSelected.month &&
-            istStarts.day == istSelected.day;
+        return indiaDateKey(starts) == _calendarDateKey(_selectedDate);
       }).cast<Map<String, dynamic>>().toList();
 
       return ActivCalendarDayView(
@@ -165,15 +183,15 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final startOfWeek = _selectedDate.subtract(Duration(days: _selectedDate.weekday % 7));
+    final startOfWeek = _selectedDate.subtract(
+      Duration(days: _selectedDate.weekday - 1),
+    );
     
     // For Day view, filter activities for selected day
     final dayActivities = _activities.where((act) {
-      final starts = DateTime.tryParse('${act['startsAt']}')?.toLocal();
+      final starts = DateTime.tryParse('${act['startsAt']}');
       return starts != null &&
-          starts.year == _selectedDate.year &&
-          starts.month == _selectedDate.month &&
-          starts.day == _selectedDate.day;
+          indiaDateKey(starts) == _calendarDateKey(_selectedDate);
     }).cast<Map<String, dynamic>>().toList();
 
     return AppBackground(child: Scaffold(
@@ -255,8 +273,26 @@ class _ActivCalendarScreenState extends State<ActivCalendarScreen> {
             
             if (_loading) 
               const Expanded(child: Center(child: CircularProgressIndicator()))
-            else if (_error != null) 
-              Expanded(child: Center(child: AppText(_error!, color: AppColors.errorRed, textAlign: TextAlign.center)))
+            else if (_error != null)
+              Expanded(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AppText(
+                        _error!,
+                        color: AppColors.errorRed,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      TextButton(
+                        onPressed: _loadCalendar,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
             else 
               Expanded(
                 child: SingleChildScrollView(

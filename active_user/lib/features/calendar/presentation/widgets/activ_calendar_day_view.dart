@@ -3,7 +3,7 @@ import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/shared/widgets/app_svg.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
-import 'package:intl/intl.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 import 'package:activ_user_app/shared/widgets/app_divider.dart';
 
 class ActivCalendarDayView extends StatelessWidget {
@@ -86,10 +86,10 @@ class ActivCalendarDayView extends StatelessWidget {
           final sportName = facility['name']?.toString() ?? 'Activity';
           final venueName = venue['name']?.toString() ?? 'ACTIV Venue';
 
-          final startsAt = DateTime.tryParse('${item['startsAt']}')?.toLocal();
-          final endsAt = DateTime.tryParse('${slot['endsAt']}')?.toLocal();
+          final startsAt = DateTime.tryParse('${item['startsAt']}');
+          final endsAt = DateTime.tryParse('${slot['endsAt']}');
           final timeStr = startsAt != null && endsAt != null
-              ? '${DateFormat('h').format(startsAt)} - ${DateFormat('h a').format(endsAt)}'
+              ? '${formatIndiaTime(startsAt, 'h')} - ${formatIndiaTime(endsAt, 'h a')}'
                   .toLowerCase()
               : '';
 

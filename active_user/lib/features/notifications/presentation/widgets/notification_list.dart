@@ -52,19 +52,9 @@ class _NotificationListState extends State<NotificationList> {
     }
   }
 
-  bool _isUserNotification(NotificationEntity n) {
-    final title = n.title.toLowerCase();
-    return title.contains('booking') ||
-        title.contains('offer') ||
-        title.contains('payment') ||
-        title.contains('refund') ||
-        title.contains('reschedule');
-  }
-
   @override
   Widget build(BuildContext context) {
-    final userNotifications =
-        widget.notifications.where(_isUserNotification).toList();
+    final userNotifications = widget.notifications;
 
     if (userNotifications.isEmpty) {
       return RefreshIndicator(

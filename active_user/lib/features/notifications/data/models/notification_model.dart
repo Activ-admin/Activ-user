@@ -1,4 +1,5 @@
 import 'package:activ_user_app/features/notifications/domain/entities/notification_entity.dart';
+import 'package:activ_user_app/core/utils/india_time.dart';
 
 class NotificationModel extends NotificationEntity {
   const NotificationModel({
@@ -55,11 +56,15 @@ class NotificationModel extends NotificationEntity {
       targetType = 'booking';
     }
 
+    final timestamp = DateTime.tryParse(
+      (json['createdAt'] ?? json['timestamp'] ?? '').toString(),
+    );
+
     return NotificationModel(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? 'Notification',
       body: json['body']?.toString() ?? '',
-timestamp: DateTime.tryParse((json['createdAt'] ?? json['timestamp']).toString()) ?? DateTime.now(),
+      timestamp: timestamp == null ? nowInIndia() : toIndiaTime(timestamp),
       isRead: json['isRead'] as bool? ?? json['readAt'] != null,
       type: NotificationType.values.firstWhere(
         (e) => e.name == json['type']?.toString().toLowerCase(),

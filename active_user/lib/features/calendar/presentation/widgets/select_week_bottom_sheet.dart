@@ -35,14 +35,14 @@ class _SelectWeekBottomSheetState extends State<SelectWeekBottomSheet> {
   }
 
   List<DateTime> _generateWeeks(DateTime date) {
-    // Generate 4 weeks around the current date's month
+    // Include every Monday-starting week that overlaps the selected month.
     final firstDayOfMonth = DateTime(date.year, date.month, 1);
-    
-    // Find the monday before or on the first day of the month
-    DateTime currentWeekStart = firstDayOfMonth.subtract(Duration(days: firstDayOfMonth.weekday - 1));
-    
+    DateTime currentWeekStart = firstDayOfMonth.subtract(
+      Duration(days: firstDayOfMonth.weekday - 1),
+    );
     List<DateTime> weeks = [];
-    for (int i = 0; i < 4; i++) {
+    while (currentWeekStart.month == date.month ||
+        currentWeekStart.add(const Duration(days: 6)).month == date.month) {
       weeks.add(currentWeekStart);
       currentWeekStart = currentWeekStart.add(const Duration(days: 7));
     }
