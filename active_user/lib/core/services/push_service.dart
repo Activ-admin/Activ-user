@@ -153,7 +153,7 @@ class PushService {
       android: androidInit,
       iOS: iosInit,
     );
-    await _localNotifications.initialize(settings: initSettings);
+    await _localNotifications.initialize(initSettings);
     await _localNotifications
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -164,10 +164,10 @@ class PushService {
     final notification = message.notification;
     if (notification == null) return;
     await _localNotifications.show(
-      id: notification.hashCode,
-      title: notification.title,
-      body: notification.body,
-      notificationDetails: NotificationDetails(
+      notification.hashCode,
+      notification.title,
+      notification.body,
+      NotificationDetails(
         android: AndroidNotificationDetails(
           _channel.id,
           _channel.name,
