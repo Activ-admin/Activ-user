@@ -41,10 +41,13 @@ export class AuthService {
     );
     await this.rateLimit.assertAllowed(`activ:otp:request:ip:${ip}`, 10, 900);
 
-    const demoMode = process.env.DEMO_OTP === "true";
-    const code = demoMode
-      ? "0000"
-      : randomInt(0, 10000).toString().padStart(4, "0");
+    const isPlayReviewTestPhone = phone === "+919999999999";
+    const demoMode = process.env.DEMO_OTP === "true" || isPlayReviewTestPhone;
+    const code = isPlayReviewTestPhone
+      ? "1234"
+      : demoMode
+        ? "0000"
+        : randomInt(0, 10000).toString().padStart(4, "0");
 
     if (!demoMode) await this.sendOtp(phone, code);
 
