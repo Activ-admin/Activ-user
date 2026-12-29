@@ -138,11 +138,18 @@ class _RateActivScreenState extends State<RateActivScreen> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-                child: Icon(
-                  isFilled ? Icons.star_rounded : Icons.star_outline_rounded,
-                  size: 44,
-                  color: isFilled ? AppColors.primary : AppColors.grey85,
-                ),
+                child: isFilled
+                    ? Image.asset(
+                        'assets/starticon/star.png',
+                        width: 40,
+                        height: 40,
+                        filterQuality: FilterQuality.high,
+                      )
+                    : const Icon(
+                        Icons.star_outline_rounded,
+                        size: 42,
+                        color: AppColors.grey85,
+                      ),
               ),
             );
           }),

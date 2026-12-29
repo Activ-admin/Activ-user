@@ -120,7 +120,7 @@ class _ReviewHistoryScreenState extends State<ReviewHistoryScreen> {
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  AppSvg(_getRatingIcon(rating), width: 40, height: 40),
+                                  Image.asset('assets/starticon/star.png', width: 40, height: 40),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(

@@ -88,11 +88,10 @@ class ActivCalendarEmptyState extends StatelessWidget {
               ),
             ),
           ),
-          // Share Button
+          // Share Button (disabled when there is no activity)
           const SizedBox(height: 16),
-          InkWell(
-            onTap: onShare,
-            borderRadius: BorderRadius.circular(24),
+          Opacity(
+            opacity: 0.45,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -104,11 +103,11 @@ class ActivCalendarEmptyState extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.ios_share, color: AppColors.primary, size: 20),
+                  Icon(Icons.ios_share, color: AppColors.grey99, size: 20),
                   SizedBox(width: 8),
                   AppText.bold(
                     'Share Your Activity',
-                    color: AppColors.primary,
+                    color: AppColors.grey99,
                     fontSize: 14,
                   ),
                 ],
