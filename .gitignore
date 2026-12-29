@@ -28,3 +28,8 @@ key.properties
 
 # Logs
 *.log
+
+# Security / Keystores / Secrets (CRITICAL)
+android/key.properties
+*.jks
+*.keystore

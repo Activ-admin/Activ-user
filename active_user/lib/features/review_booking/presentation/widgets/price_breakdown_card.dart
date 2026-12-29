@@ -20,6 +20,12 @@ class PriceBreakdownCard extends StatelessWidget {
               AppText.bold('Price Breakdown', color: AppColors.greyBorder),
               AppDivider(verticalPadding: 12),
               _buildRow('Slot Price', breakdown.slotPrice),
+              const SizedBox(height: 2),
+              AppText.small(
+                'Inclusive of GST, if applicable.',
+                color: AppColors.grey99,
+                fontSize: 12,
+              ),
               const SizedBox(height: 8),
               _buildRow('Platform Fee (excl. GST)', breakdown.serviceFee),
               const SizedBox(height: 8),

@@ -938,7 +938,16 @@ class ActivApiClient {
     if (_useMockAppData) {
       return _mockData(MockActivData.reviewHistory);
     }
-    return _list(await _send('GET', '/me/reviews'));
+    final res = await _send('GET', '/me/reviews');
+    if (res is Map) {
+      if (res['items'] is List) return List<dynamic>.from(res['items'] as List);
+      final data = res['data'];
+      if (data is Map && data['items'] is List) {
+        return List<dynamic>.from(data['items'] as List);
+      }
+      if (data is List) return List<dynamic>.from(data);
+    }
+    return _list(res);
   }
 
   Future<Map<String, dynamic>> editReview(
