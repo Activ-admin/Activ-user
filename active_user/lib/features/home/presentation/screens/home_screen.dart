@@ -26,6 +26,7 @@ import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/utils/venue_discount.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -106,20 +107,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _resolveDeviceLocation() async {
     try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission != LocationPermission.whileInUse &&
-          permission != LocationPermission.always) {
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.low,
-          timeLimit: Duration(seconds: 6),
-        ),
-      );
+      final location = await CustomerLocationBillingService.instance
+          .refreshIfStale();
+      final pos = location == null
+          ? null
+          : Position(
+              longitude: location.longitude,
+              latitude: location.latitude,
+              timestamp: location.detectedAt ?? DateTime.now(),
+              accuracy: 0,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+            );
+      if (pos == null) return;
       if (!mounted) return;
       setState(() {
         _deviceLatitude = pos.latitude;
@@ -410,7 +414,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _hydrateSelectedLocation();
+    if (state == AppLifecycleState.resumed) {
+      _hydrateSelectedLocation();
+      unawaited(_resolveDeviceLocation());
+    }
   }
 
   // Simulates an API loading state of 1.5 seconds when pulling to refresh or selecting manual location
@@ -470,337 +477,153 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            // Always show the normal content scroll view in the background
-            RefreshIndicator(
-              color: AppColors.primary,
-              backgroundColor: AppColors.surface,
-              onRefresh: () async {
-                setState(() {
-                  _isVenueLoading = _venuesAround.isEmpty;
-                  _venueLoadFailed = false;
-                });
-                await _loadCatalog();
-              },
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: _isLoading
-                    ? SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.only(
-                          left: 16.0,
-                          right: 16.0,
-                          top: 16.0,
-                          bottom: 16.0,
-                        ),
-                        child: const HomeShimmer(key: ValueKey('shimmer')),
-                      )
-                    : CustomScrollView(
-                        key: const ValueKey('content'),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.only(
-                              left: 16.0,
-                              right: 16.0,
-                              top: 16.0,
-                            ),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                children: [
-                                  // 1. Home Header
-                                  HomeHeader(
-                                    currentLocation: _locationName,
-                                    showUnreadDot: SharedPrefService
-                                        .hasUnreadNotifications,
-                                    onLocationTap: _showManualLocationSelector,
-                                    onNotificationTap: () async {
-                                      await Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.notifications,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                                    onProfileTap: () {
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.profile,
-                                      );
-                                    },
-                                  ),
-                                  const SizedBox(height: 16),
-                                ],
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Stack(
+            children: [
+              // Always show the normal content scroll view in the background
+              RefreshIndicator(
+                color: AppColors.primary,
+                backgroundColor: AppColors.surface,
+                onRefresh: () async {
+                  setState(() {
+                    _isVenueLoading = _venuesAround.isEmpty;
+                    _venueLoadFailed = false;
+                  });
+                  await _loadCatalog();
+                },
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  child: _isLoading
+                      ? SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(
+                            left: 16.0,
+                            right: 16.0,
+                            top: 16.0,
+                            bottom: 16.0,
+                          ),
+                          child: const HomeShimmer(key: ValueKey('shimmer')),
+                        )
+                      : CustomScrollView(
+                          key: const ValueKey('content'),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          slivers: [
+                            SliverPadding(
+                              padding: const EdgeInsets.only(
+                                left: 16.0,
+                                right: 16.0,
+                                top: 16.0,
                               ),
-                            ),
-                          ),
-                          SliverPersistentHeader(
-                            pinned: true,
-                            delegate: _SearchBarDelegate(
-                              routeArguments: _venueSearchArguments(),
-                            ),
-                          ),
-                          SliverPadding(
-                            padding: const EdgeInsets.only(
-                              left: 16.0,
-                              right: 16.0,
-                              bottom: 16.0,
-                            ),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const SizedBox(height: 8),
-                                  // 3. Pick a Sport Section
-                                  SportCategoryList(
-                                    categories: _nearbySportsLoaded
-                                        ? _nearbySportCategories
-                                        : _categories,
-                                    useFallbackWhenEmpty: !_nearbySportsLoaded,
-                                    onCategoryTap: (index) {
-                                      final visibleCategories =
-                                          _nearbySportsLoaded
-                                          ? _nearbySportCategories
-                                          : _categories;
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.venueSearch,
-                                        arguments: _venueSearchArguments(
-                                          visibleCategories[index]['label'],
-                                        ),
-                                      );
-                                    },
-                                    onViewAllTap: () =>
-                                        showAllSportsBottomSheet(
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  children: [
+                                    // 1. Home Header
+                                    HomeHeader(
+                                      currentLocation: _locationName,
+                                      showUnreadDot: SharedPrefService
+                                          .hasUnreadNotifications,
+                                      onLocationTap:
+                                          _showManualLocationSelector,
+                                      onNotificationTap: () async {
+                                        await Navigator.pushNamed(
                                           context,
-                                          _categories,
-                                          _venueSearchArguments,
-                                        ),
-                                  ),
-                                  const SizedBox(height: 24),
-
-                                  // 4. Promo Banners (Horizontal List)
-                                  SizedBox(
-                                    height: 74,
-                                    child: ListView.builder(
-                                      scrollDirection: Axis.horizontal,
-                                      itemCount: _promoBanners.length,
-                                      padding: EdgeInsets.zero,
-                                      itemBuilder: (context, index) {
-                                        final banner = _promoBanners[index];
-                                        return PromoBannerCard(
-                                          title: banner['title'],
-                                          image: banner['image'],
-                                          gradientColors:
-                                              banner['gradientColors'],
-                                          onTap: () {
-                                            Navigator.pushNamed(
-                                              context,
-                                              AppRoutes.venueSearch,
-                                              arguments:
-                                                  _venueSearchArguments(),
-                                            );
-                                          },
+                                          AppRoutes.notifications,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                      onProfileTap: () {
+                                        Navigator.pushNamed(
+                                          context,
+                                          AppRoutes.profile,
                                         );
                                       },
                                     ),
-                                  ),
-                                  const SizedBox(height: 32),
-
-                                  // 5. Venues Around You
-                                  SectionHeader(
-                                    title: 'Venues Around You',
-                                    showSeeAll: _venuesAround.length > 1,
-                                    onSeeAllTap: () {
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.venueSearch,
-                                        arguments: _venueSearchArguments(),
-                                      );
-                                    },
-                                  ),
-                                  const SizedBox(height: 16),
-                                  if (_venuesAround.isEmpty && _isVenueLoading)
-                                    const SizedBox(
-                                      height: 344,
-                                      child: Center(
-                                        child: VenueCardShimmer(height: 344),
-                                      ),
-                                    )
-                                  else if (_venuesAround.isEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 24.0,
-                                      ),
-                                      child: _venueLoadFailed
-                                          ? AppText(
-                                              'Unable to load venues. Pull to retry.',
-                                              color: AppColors.grey99,
-                                              textAlign: TextAlign.center,
-                                            )
-                                          : Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.center,
-                                              children: [
-                                                Container(
-                                                  width: 156,
-                                                  height: 156,
-                                                  decoration: BoxDecoration(
-                                                    shape: BoxShape.circle,
-                                                    border: Border.all(
-                                                      color: AppColors.primary
-                                                          .withValues(
-                                                            alpha: 0.14,
-                                                          ),
-                                                    ),
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: Container(
-                                                    width: 112,
-                                                    height: 112,
-                                                    decoration: BoxDecoration(
-                                                      shape: BoxShape.circle,
-                                                      border: Border.all(
-                                                        color: AppColors.primary
-                                                            .withValues(
-                                                              alpha: 0.28,
-                                                            ),
-                                                      ),
-                                                    ),
-                                                    alignment: Alignment.center,
-                                                    child: Container(
-                                                      width: 56,
-                                                      height: 56,
-                                                      decoration:
-                                                          const BoxDecoration(
-                                                        color:
-                                                            AppColors.primary,
-                                                        shape: BoxShape.circle,
-                                                      ),
-                                                      alignment:
-                                                          Alignment.center,
-                                                      child: const Icon(
-                                                        Icons.location_on,
-                                                        color: Colors.black,
-                                                        size: 28,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 24),
-                                                AppText(
-                                                  'Out of Bonds',
-                                                  color: AppColors.white,
-                                                  fontSize: 16,
-                                                  textAlign: TextAlign.center,
-                                                ),
-                                                const SizedBox(height: 8),
-                                                AppText.bold(
-                                                  'We are not ACTIV here',
-                                                  color: AppColors.primary,
-                                                  fontSize: 22,
-                                                  textAlign: TextAlign.center,
-                                                ),
-                                                const SizedBox(height: 8),
-                                                AppText(
-                                                  'our team is working on this location',
-                                                  color: AppColors.grey99,
-                                                  fontSize: 14,
-                                                  textAlign: TextAlign.center,
-                                                ),
-                                                const SizedBox(height: 24),
-                                                GestureDetector(
-                                                  onTap:
-                                                      _showManualLocationSelector,
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                      horizontal: 28,
-                                                      vertical: 14,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: AppColors
-                                                          .blackColor2,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            28,
-                                                          ),
-                                                    ),
-                                                    child: AppText.bold(
-                                                      'Use another location',
-                                                      color: AppColors.primary,
-                                                      fontSize: 15,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 16),
-                                                GestureDetector(
-                                                  onTap: () {
-                                                    ScaffoldMessenger.of(
-                                                      context,
-                                                    ).showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          'We will notify you when ACTIV launches in $_emptyLocationName.',
-                                                        ),
-                                                      ),
-                                                    );
-                                                  },
-                                                  child: const Text(
-                                                    'Notify me when available',
-                                                    style: TextStyle(
-                                                      color: AppColors.white,
-                                                      fontSize: 14,
-                                                      decoration: TextDecoration
-                                                          .underline,
-                                                      decorationColor:
-                                                          AppColors.white,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                    )
-                                  else if (_venuesAround.length == 1)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 29.0,
-                                      ), // match bottom spacing
-                                      child: SwipeVenueCard(
-                                        venue: _venuesAround[0],
-                                        width:
-                                            MediaQuery.of(context).size.width -
-                                            32,
-                                        onTap: () {
-                                          Navigator.pushNamed(
+                                    const SizedBox(height: 16),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            SliverPersistentHeader(
+                              pinned: true,
+                              delegate: _SearchBarDelegate(
+                                routeArguments: _venueSearchArguments(),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.only(
+                                left: 16.0,
+                                right: 16.0,
+                                bottom: 16.0,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const SizedBox(height: 8),
+                                    // 3. Pick a Sport Section
+                                    SportCategoryList(
+                                      categories: _nearbySportsLoaded
+                                          ? _nearbySportCategories
+                                          : _categories,
+                                      useFallbackWhenEmpty:
+                                          !_nearbySportsLoaded,
+                                      onCategoryTap: (index) {
+                                        final visibleCategories =
+                                            _nearbySportsLoaded
+                                            ? _nearbySportCategories
+                                            : _categories;
+                                        Navigator.pushNamed(
+                                          context,
+                                          AppRoutes.venueSearch,
+                                          arguments: _venueSearchArguments(
+                                            visibleCategories[index]['label'],
+                                          ),
+                                        );
+                                      },
+                                      onViewAllTap: () =>
+                                          showAllSportsBottomSheet(
                                             context,
-                                            AppRoutes.venueDetails,
-                                            arguments: {
-                                              'venueId': _venuesAround[0]['id'],
+                                            _categories,
+                                            _venueSearchArguments,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 24),
+
+                                    // 4. Promo Banners (Horizontal List)
+                                    SizedBox(
+                                      height: 74,
+                                      child: ListView.builder(
+                                        scrollDirection: Axis.horizontal,
+                                        itemCount: _promoBanners.length,
+                                        padding: EdgeInsets.zero,
+                                        itemBuilder: (context, index) {
+                                          final banner = _promoBanners[index];
+                                          return PromoBannerCard(
+                                            title: banner['title'],
+                                            image: banner['image'],
+                                            gradientColors:
+                                                banner['gradientColors'],
+                                            onTap: () {
+                                              Navigator.pushNamed(
+                                                context,
+                                                AppRoutes.venueSearch,
+                                                arguments:
+                                                    _venueSearchArguments(),
+                                              );
                                             },
                                           );
                                         },
                                       ),
-                                    )
-                                  else
-                                    SizedBox(
-                                      height: 344,
-                                      child: Align(
-                                        alignment: Alignment.center,
-                                        child: VenueStackSwiper(
-                                          venues: _venuesAround,
-                                        ),
-                                      ),
                                     ),
-                                  const SizedBox(height: 45),
+                                    const SizedBox(height: 32),
 
-                                  // 6. Trending Venues
-                                  if (_trendingVenues.isNotEmpty) ...[
+                                    // 5. Venues Around You
                                     SectionHeader(
-                                      title: 'Trending Venues',
+                                      title: 'Venues Around You',
+                                      showSeeAll: _venuesAround.length > 1,
                                       onSeeAllTap: () {
                                         Navigator.pushNamed(
                                           context,
@@ -810,140 +633,342 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       },
                                     ),
                                     const SizedBox(height: 16),
-                                    Column(
-                                      children: _trendingVenues.map((venue) {
-                                        final images =
-                                            (venue['imageUrls'] as List?)
-                                                ?.cast<String>() ??
-                                            const <String>[];
-                                        return VenueCard(
-                                          title: venue['title'] ?? '',
-                                          imagePath: venueCardCoverImage(venue),
-                                          imageUrls: images,
-                                          distance: venueCardDistanceText(
-                                            venue,
-                                            userLat:
-                                                _latitude ?? _deviceLatitude,
-                                            userLon:
-                                                _longitude ?? _deviceLongitude,
-                                          ),
-                                          location:
-                                              venue['location']?.toString() ??
-                                              '',
-                                          discount: venueDiscountText(venue),
-                                          rating: (venue['rating'] ?? 0.0)
-                                              .toDouble(),
-                                          reviews: (venue['reviews'] ?? 0)
-                                              .toInt(),
-                                          id: venue['id']?.toString(),
-                                          activities: venueCardActivities(
-                                            venue['activities'],
-                                          ),
-                                          fromPricePaise:
-                                              venueCardLowestPricePaise(venue),
-                                          isAvailable:
-                                              venue['isAvailable'] ?? true,
+                                    if (_venuesAround.isEmpty &&
+                                        _isVenueLoading)
+                                      const SizedBox(
+                                        height: 344,
+                                        child: Center(
+                                          child: VenueCardShimmer(height: 344),
+                                        ),
+                                      )
+                                    else if (_venuesAround.isEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 24.0,
+                                        ),
+                                        child: _venueLoadFailed
+                                            ? AppText(
+                                                'Unable to load venues. Pull to retry.',
+                                                color: AppColors.grey99,
+                                                textAlign: TextAlign.center,
+                                              )
+                                            : Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: [
+                                                  Container(
+                                                    width: 156,
+                                                    height: 156,
+                                                    decoration: BoxDecoration(
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                        color: AppColors.primary
+                                                            .withValues(
+                                                              alpha: 0.14,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Container(
+                                                      width: 112,
+                                                      height: 112,
+                                                      decoration: BoxDecoration(
+                                                        shape: BoxShape.circle,
+                                                        border: Border.all(
+                                                          color: AppColors
+                                                              .primary
+                                                              .withValues(
+                                                                alpha: 0.28,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      child: Container(
+                                                        width: 56,
+                                                        height: 56,
+                                                        decoration:
+                                                            const BoxDecoration(
+                                                              color: AppColors
+                                                                  .primary,
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                            ),
+                                                        alignment:
+                                                            Alignment.center,
+                                                        child: const Icon(
+                                                          Icons.location_on,
+                                                          color: Colors.black,
+                                                          size: 28,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 24),
+                                                  AppText(
+                                                    'Out of Bonds',
+                                                    color: AppColors.white,
+                                                    fontSize: 16,
+                                                    textAlign: TextAlign.center,
+                                                  ),
+                                                  const SizedBox(height: 8),
+                                                  AppText.bold(
+                                                    'We are not ACTIV here',
+                                                    color: AppColors.primary,
+                                                    fontSize: 22,
+                                                    textAlign: TextAlign.center,
+                                                  ),
+                                                  const SizedBox(height: 8),
+                                                  AppText(
+                                                    'our team is working on this location',
+                                                    color: AppColors.grey99,
+                                                    fontSize: 14,
+                                                    textAlign: TextAlign.center,
+                                                  ),
+                                                  const SizedBox(height: 24),
+                                                  GestureDetector(
+                                                    onTap:
+                                                        _showManualLocationSelector,
+                                                    child: Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 28,
+                                                            vertical: 14,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: AppColors
+                                                            .blackColor2,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              28,
+                                                            ),
+                                                      ),
+                                                      child: AppText.bold(
+                                                        'Use another location',
+                                                        color:
+                                                            AppColors.primary,
+                                                        fontSize: 15,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 16),
+                                                  GestureDetector(
+                                                    onTap: () {
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      ).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'We will notify you when ACTIV launches in $_emptyLocationName.',
+                                                          ),
+                                                        ),
+                                                      );
+                                                    },
+                                                    child: const Text(
+                                                      'Notify me when available',
+                                                      style: TextStyle(
+                                                        color: AppColors.white,
+                                                        fontSize: 14,
+                                                        decoration:
+                                                            TextDecoration
+                                                                .underline,
+                                                        decorationColor:
+                                                            AppColors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                      )
+                                    else if (_venuesAround.length == 1)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 29.0,
+                                        ), // match bottom spacing
+                                        child: SwipeVenueCard(
+                                          venue: _venuesAround[0],
+                                          width:
+                                              MediaQuery.of(
+                                                context,
+                                              ).size.width -
+                                              32,
                                           onTap: () {
                                             Navigator.pushNamed(
                                               context,
                                               AppRoutes.venueDetails,
                                               arguments: {
-                                                'venueId': venue['id'],
+                                                'venueId':
+                                                    _venuesAround[0]['id'],
                                               },
                                             );
                                           },
-                                        );
-                                      }).toList(),
-                                    ),
-                                    const SizedBox(height: 16),
-                                  ],
-                                  Center(
-                                    child: GestureDetector(
-                                      onTap: () {
-                                        Navigator.pushNamed(
-                                          context,
-                                          AppRoutes.venueSearch,
-                                          arguments: _venueSearchArguments(),
-                                        );
-                                      },
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          AppText.bold(
-                                            'Explore All Venues',
-                                            fontSize: 16,
-                                            color: AppColors.primary,
+                                        ),
+                                      )
+                                    else
+                                      SizedBox(
+                                        height: 344,
+                                        child: Align(
+                                          alignment: Alignment.center,
+                                          child: VenueStackSwiper(
+                                            venues: _venuesAround,
                                           ),
-                                          const SizedBox(width: 8),
-                                          AppSvg(
-                                            AppAssets.thickArrowRight,
-                                            color: AppColors.primary,
-                                            height: 24,
-                                            width: 24,
-                                          ),
-                                        ],
+                                        ),
+                                      ),
+                                    const SizedBox(height: 45),
+
+                                    // 6. Trending Venues
+                                    if (_trendingVenues.isNotEmpty) ...[
+                                      SectionHeader(
+                                        title: 'Trending Venues',
+                                        onSeeAllTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            AppRoutes.venueSearch,
+                                            arguments: _venueSearchArguments(),
+                                          );
+                                        },
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Column(
+                                        children: _trendingVenues.map((venue) {
+                                          final images =
+                                              (venue['imageUrls'] as List?)
+                                                  ?.cast<String>() ??
+                                              const <String>[];
+                                          return VenueCard(
+                                            title: venue['title'] ?? '',
+                                            imagePath: venueCardCoverImage(
+                                              venue,
+                                            ),
+                                            imageUrls: images,
+                                            distance: venueCardDistanceText(
+                                              venue,
+                                              userLat:
+                                                  _latitude ?? _deviceLatitude,
+                                              userLon:
+                                                  _longitude ??
+                                                  _deviceLongitude,
+                                            ),
+                                            location:
+                                                venue['location']?.toString() ??
+                                                '',
+                                            discount: venueDiscountText(venue),
+                                            rating: (venue['rating'] ?? 0.0)
+                                                .toDouble(),
+                                            reviews: (venue['reviews'] ?? 0)
+                                                .toInt(),
+                                            id: venue['id']?.toString(),
+                                            activities: venueCardActivities(
+                                              venue['activities'],
+                                            ),
+                                            fromPricePaise:
+                                                venueCardLowestPricePaise(
+                                                  venue,
+                                                ),
+                                            isAvailable:
+                                                venue['isAvailable'] ?? true,
+                                            onTap: () {
+                                              Navigator.pushNamed(
+                                                context,
+                                                AppRoutes.venueDetails,
+                                                arguments: {
+                                                  'venueId': venue['id'],
+                                                },
+                                              );
+                                            },
+                                          );
+                                        }).toList(),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    Center(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            AppRoutes.venueSearch,
+                                            arguments: _venueSearchArguments(),
+                                          );
+                                        },
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            AppText.bold(
+                                              'Explore All Venues',
+                                              fontSize: 16,
+                                              color: AppColors.primary,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            AppSvg(
+                                              AppAssets.thickArrowRight,
+                                              color: AppColors.primary,
+                                              height: 24,
+                                              width: 24,
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 24),
-                                  const PlayEveryMomentBanner(),
-                                  const SizedBox(height: 24),
-                                ],
+                                    const SizedBox(height: 24),
+                                    const PlayEveryMomentBanner(),
+                                    const SizedBox(height: 24),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-
-            // Upcoming Booking Floating Card
-            if (_showUpcomingBooking && _upcomingBooking != null)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 16,
-                child: UpcomingBookingReminderCard(
-                  venueName:
-                      _upcomingBooking?['slot']?['facility']?['venue']?['name']
-                          ?.toString() ??
-                      'Upcoming Booking',
-                  startsAt:
-                      DateTime.tryParse(
-                        _upcomingBooking?['slot']?['startsAt']?.toString() ??
-                            '',
-                      ) ??
-                      DateTime.now().add(const Duration(hours: 1)),
-                  onClose: () {
-                    setState(() {
-                      _showUpcomingBooking = false;
-                    });
-                  },
-                  onViewDetails: () {
-                    setState(() {
-                      _showUpcomingBooking = false;
-                    });
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.bookingDetails,
-                      arguments: {
-                        'status':
-                            _upcomingBooking?['status']
-                                ?.toString()
-                                .toLowerCase() ??
-                            'upcoming',
-                        'bookingId': _upcomingBooking?['id'],
-                      },
-                    );
-                  },
+                          ],
+                        ),
                 ),
               ),
-          ],
+
+              // Upcoming Booking Floating Card
+              if (_showUpcomingBooking && _upcomingBooking != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 16,
+                  child: UpcomingBookingReminderCard(
+                    venueName:
+                        _upcomingBooking?['slot']?['facility']?['venue']?['name']
+                            ?.toString() ??
+                        'Upcoming Booking',
+                    startsAt:
+                        DateTime.tryParse(
+                          _upcomingBooking?['slot']?['startsAt']?.toString() ??
+                              '',
+                        ) ??
+                        DateTime.now().add(const Duration(hours: 1)),
+                    onClose: () {
+                      setState(() {
+                        _showUpcomingBooking = false;
+                      });
+                    },
+                    onViewDetails: () {
+                      setState(() {
+                        _showUpcomingBooking = false;
+                      });
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.bookingDetails,
+                        arguments: {
+                          'status':
+                              _upcomingBooking?['status']
+                                  ?.toString()
+                                  .toLowerCase() ??
+                              'upcoming',
+                          'bookingId': _upcomingBooking?['id'],
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-    ));
+    );
   }
 }
 

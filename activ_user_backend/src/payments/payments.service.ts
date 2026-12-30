@@ -350,15 +350,6 @@ export class PaymentsService {
     ) {
       throw new ConflictException("Payment is not captured yet");
     }
-    if (
-      !Number.isInteger(gatewayPayment.created_at) ||
-      Number(gatewayPayment.created_at) <= 0
-    ) {
-      throw new ConflictException(
-        "Verified provider capture timestamp is missing",
-      );
-    }
-
     const updated = await this.settleCapturedRazorpayPayment(
       userId,
       paymentId,
@@ -414,20 +405,55 @@ export class PaymentsService {
     ) {
       throw new ConflictException("Payment is not captured yet");
     }
-    const capturedEpoch = Number(gatewayPayment.created_at);
-    if (!Number.isInteger(capturedEpoch) || capturedEpoch <= 0) {
-      throw new ConflictException(
-        "Verified provider capture timestamp is missing",
-      );
-    }
+    // Razorpay's created_at is the payment-record creation time, not the
+    // capture time. Capture was verified above from status/captured evidence;
+    // use the local verified processing instant for the immutable capture
+    // timestamp rather than misclassifying provider creation time as capture.
+    const capturedAt = new Date();
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Serialize every capture entry point (client confirmation, webhook and
+      // reconciliation) before reading any mutable payment/booking state.
+      // This prevents a second caller from acting on the first caller's stale
+      // pre-capture snapshot.
+      const paymentLock = await tx.$queryRaw<Array<{ booking_id: string }>>`
+        SELECT booking_id FROM payments WHERE id = ${paymentId}::uuid FOR UPDATE`;
+      if (paymentLock[0])
+        await tx.$queryRaw`
+          SELECT id FROM bookings WHERE id = ${paymentLock[0].booking_id}::uuid FOR UPDATE`;
       const payment = await tx.payment.findFirst({
         where: { id: paymentId, booking: { userId } },
         include: { booking: true },
       });
       if (!payment) throw new NotFoundException("Payment not found");
-      if (this.isCapturedLineage(payment.status)) return { payment };
+      if (this.isCapturedLineage(payment.status)) {
+        if (payment.providerPaymentId === gatewayPayment.id) return { payment };
+        const exceptionPayment = await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: PaymentStatus.EXCEPTION_REVIEW,
+            ...(providerEventId ? { providerEventId } : {}),
+          },
+        });
+        await tx.outboxEvent.create({
+          data: {
+            type: "PAYMENT_EXCEPTION_REVIEW",
+            aggregateId: payment.bookingId,
+            payload: {
+              bookingId: payment.bookingId,
+              paymentId: payment.id,
+              reason: "MULTIPLE_CAPTURED_PROVIDER_PAYMENTS",
+              priorProviderPaymentId: payment.providerPaymentId,
+              providerPaymentId: gatewayPayment.id,
+              providerOrderId: gatewayPayment.order_id,
+            },
+          },
+        });
+        return {
+          payment: exceptionPayment,
+          mismatch: "MULTIPLE_CAPTURED_PROVIDER_PAYMENTS",
+        };
+      }
       if (payment.providerOrderId !== gatewayPayment.order_id) {
         throw new BadRequestException("Payment order does not match");
       }
@@ -451,6 +477,13 @@ export class PaymentsService {
             where: { id: payment.booking.attemptId },
           })
         : null;
+      if (attempt) {
+        await tx.$queryRaw`
+          SELECT id FROM booking_attempts WHERE id = ${attempt.id}::uuid FOR UPDATE`;
+        if (attempt.couponId)
+          await tx.$queryRaw`
+            SELECT id FROM coupons WHERE id = ${attempt.couponId}::uuid FOR UPDATE`;
+      }
       const mismatch = this.paymentEvidenceMismatch(payment, gatewayPayment);
       if (mismatch) {
         const exceptionPayment = await tx.payment.update({
@@ -510,7 +543,6 @@ export class PaymentsService {
         );
       }
 
-      const capturedAt = new Date(capturedEpoch * 1000);
       const confirmedPayment = await tx.payment.update({
         where: { id: payment.id },
         data: {
@@ -779,11 +811,16 @@ export class PaymentsService {
     const maxAttempts = this.webhookMaxAttempts();
     const leaseSeconds = this.webhookLeaseSeconds();
     const claimed = await this.prisma.$queryRaw<
-      Array<{ payload: Prisma.JsonValue; attempt_count: number }>
+      Array<{
+        payload: Prisma.JsonValue;
+        attempt_count: number;
+        claim_token: string;
+      }>
     >`
       UPDATE payment_webhook_events
-      SET status = 'PROCESSING', processing_started_at = NOW(),
-          lease_expires_at = NOW() + (${leaseSeconds} * INTERVAL '1 second'),
+      SET status = 'PROCESSING', processing_started_at = clock_timestamp(),
+          lease_expires_at = clock_timestamp() + (${leaseSeconds} * INTERVAL '1 second'),
+          claim_token = ${randomUUID()}::uuid,
           attempt_count = attempt_count + 1, error = NULL
       WHERE provider = ${provider} AND event_id = ${eventId}
         AND attempt_count < ${maxAttempts}
@@ -791,7 +828,7 @@ export class PaymentsService {
           (status IN ('RECEIVED', 'FAILED') AND next_attempt_at <= NOW()) OR
           (status = 'PROCESSING' AND lease_expires_at <= NOW())
         )
-      RETURNING payload, attempt_count
+      RETURNING payload, attempt_count, claim_token
     `;
     if (!claimed[0]) return false;
     try {
@@ -802,7 +839,11 @@ export class PaymentsService {
           throw new ServiceUnavailableException("RazorpayX is not configured");
         await this.razorpayX.processWebhook(claimed[0].payload as any);
       }
-      await this.finishWebhook(provider, eventId);
+      await this.finishWebhook(
+        provider,
+        eventId,
+        claimed[0].claim_token,
+      );
       return true;
     } catch (error) {
       const permanent = claimed[0].attempt_count >= maxAttempts;
@@ -810,18 +851,24 @@ export class PaymentsService {
         3600,
         30 * 2 ** Math.max(0, claimed[0].attempt_count - 1),
       );
-      await this.prisma.paymentWebhookEvent.update({
-        where: { provider_eventId: { provider, eventId } },
-        data: {
-          status: permanent ? "RECONCILIATION_REQUIRED" : "FAILED",
-          leaseExpiresAt: null,
-          nextAttemptAt: new Date(Date.now() + delaySeconds * 1000),
-          error:
-            error instanceof Error
-              ? error.message.slice(0, 500)
-              : "Webhook processing failed",
-        },
-      });
+      await this.prisma.$executeRaw`
+        UPDATE payment_webhook_events
+        SET status = ${permanent ? "RECONCILIATION_REQUIRED" : "FAILED"},
+            lease_expires_at = NULL,
+            next_attempt_at = ${new Date(Date.now() + delaySeconds * 1000)},
+            error = ${error instanceof Error ? error.message.slice(0, 500) : "Webhook processing failed"}
+        WHERE provider = ${provider} AND event_id = ${eventId}
+          AND status = 'PROCESSING'
+          AND claim_token = ${claimed[0].claim_token}::uuid`;
+      if (permanent)
+        await this.prisma.$executeRaw`
+          INSERT INTO financial_exceptions
+            (id, exception_key, category, severity, entity_type, entity_id, details)
+          VALUES (${randomUUID()}::uuid, ${`webhook-exhausted:${provider}:${eventId}`},
+            'PAYMENT_WEBHOOK_RECONCILIATION_REQUIRED', 'CRITICAL', 'payment_webhook_event',
+            ${eventId}, ${JSON.stringify({ provider, eventId })}::jsonb)
+          ON CONFLICT (exception_key) DO UPDATE SET
+            status = 'OPEN', resolved_at = NULL, details = EXCLUDED.details`;
       if (rethrow) throw error;
       return false;
     }
@@ -966,6 +1013,10 @@ export class PaymentsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM payments
+        WHERE provider = 'razorpay' AND provider_order_id = ${entity.order_id}
+        FOR UPDATE`;
       const payment = await tx.payment.findFirst({
         where: { provider: "razorpay", providerOrderId: entity.order_id },
         include: { booking: true },
@@ -996,16 +1047,20 @@ export class PaymentsService {
     });
   }
 
-  private async finishWebhook(provider: string, eventId: string) {
-    await this.prisma.paymentWebhookEvent.update({
-      where: { provider_eventId: { provider, eventId } },
-      data: {
-        status: "PROCESSED",
-        processedAt: new Date(),
-        leaseExpiresAt: null,
-        error: null,
-      },
-    });
+  private async finishWebhook(
+    provider: string,
+    eventId: string,
+    claimToken: string,
+  ) {
+    const updated = await this.prisma.$executeRaw`
+      UPDATE payment_webhook_events
+      SET status = 'PROCESSED', processed_at = now(),
+          lease_expires_at = NULL, error = NULL
+      WHERE provider = ${provider} AND event_id = ${eventId}
+        AND status = 'PROCESSING'
+        AND claim_token = ${claimToken}::uuid`;
+    if (updated !== 1)
+      throw new Error("Payment webhook claim ownership was lost");
   }
 
   private razorpayXWebhookProvider(): string {
@@ -1056,18 +1111,39 @@ export class PaymentsService {
 
   private async reconcileRazorpaySettlements(): Promise<void> {
     if (!this.razorpayKeyId || !this.razorpayKeySecret) return;
-    const lookback = Math.min(
-      14,
-      Math.max(
-        1,
-        Number(
-          this.config.get<string>("GATEWAY_SETTLEMENT_LOOKBACK_DAYS", "3"),
-        ) || 3,
-      ),
-    );
-    for (let daysAgo = 0; daysAgo < lookback; daysAgo += 1) {
-      const at = new Date(Date.now() + 330 * 60_000 - daysAgo * 86_400_000);
-      for (let skip = 0; ; skip += 1000) {
+    const lookback = Math.min(3650, Math.max(1, Number(this.config.get<string>("GATEWAY_SETTLEMENT_LOOKBACK_DAYS", "3")) || 3));
+    const namespace = this.gatewaySettlementNamespace();
+    const checkpoint = await this.prisma.$queryRaw<Array<{ reconcile_date: Date; skip: number }>>`
+      INSERT INTO gateway_settlement_reconciliation_checkpoints
+        (provider_namespace, reconcile_date, skip)
+      VALUES (
+        ${namespace},
+        COALESCE(
+          NULLIF(${this.config.get<string>("GATEWAY_SETTLEMENT_BACKFILL_FROM", "")}, '')::date,
+          ((now() AT TIME ZONE 'Asia/Kolkata')::date - ${lookback - 1})
+        ), 0
+      )
+      ON CONFLICT (provider_namespace) DO NOTHING
+      RETURNING reconcile_date, skip`;
+    const existingCheckpoint = await this.prisma.$queryRaw<Array<{ reconcile_date: Date; skip: number }>>`
+      SELECT reconcile_date, skip FROM gateway_settlement_reconciliation_checkpoints
+      WHERE provider_namespace = ${namespace}`;
+    const current = checkpoint[0] ?? existingCheckpoint[0];
+    if (!current) throw new Error("Gateway settlement checkpoint was not initialized");
+    const leaseToken = randomUUID();
+    const claimedLease = await this.prisma.$executeRaw`UPDATE gateway_settlement_reconciliation_checkpoints
+      SET lease_token = ${leaseToken}::uuid, lease_expires_at = now() + interval '10 minutes', updated_at = now()
+      WHERE provider_namespace = ${namespace}
+        AND (lease_expires_at IS NULL OR lease_expires_at <= now())`;
+    if (claimedLease !== 1) return;
+    let date = new Date(current.reconcile_date);
+    let skip = current.skip;
+    const today = new Date(Date.now() + 330 * 60_000);
+    const todayKey = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    try {
+      while (date.getTime() <= todayKey) {
+      const at = new Date(date);
+      for (;;) {
         const query = new URLSearchParams({
           year: String(at.getUTCFullYear()),
           month: String(at.getUTCMonth() + 1),
@@ -1093,9 +1169,30 @@ export class PaymentsService {
         };
         const items = body.items ?? [];
         for (const row of items) await this.applyGatewaySettlement(row);
-        if (items.length < 1000) break;
+        if (items.length === 1000) {
+          skip += 1000;
+          await this.prisma.$executeRaw`UPDATE gateway_settlement_reconciliation_checkpoints
+            SET skip = ${skip}, updated_at = now()
+            WHERE provider_namespace = ${namespace} AND lease_token = ${leaseToken}::uuid`;
+          continue;
+        }
+        date = new Date(date.getTime() + 86_400_000);
+        skip = 0;
+        await this.prisma.$executeRaw`UPDATE gateway_settlement_reconciliation_checkpoints
+          SET reconcile_date = ${date}::date, skip = 0, last_success_at = now(), updated_at = now()
+          WHERE provider_namespace = ${namespace} AND lease_token = ${leaseToken}::uuid`;
+        break;
       }
+      }
+    } finally {
+      await this.prisma.$executeRaw`UPDATE gateway_settlement_reconciliation_checkpoints
+        SET lease_token = NULL, lease_expires_at = NULL, updated_at = now()
+        WHERE provider_namespace = ${namespace} AND lease_token = ${leaseToken}::uuid`;
     }
+  }
+
+  private gatewaySettlementNamespace(): string {
+    return `razorpay:${this.razorpayKeyId?.startsWith("rzp_test_") ? "TEST" : "LIVE"}`;
   }
 
   private async applyGatewaySettlement(
@@ -1466,11 +1563,21 @@ export class PaymentsService {
             refund.bookingId,
             refund.amountPaise,
           );
-          await this.markRefundProcessed(
-            refund.id,
-            refund.paymentId,
-            result.id,
-          );
+          if (result.status === "processed") {
+            await this.markRefundProcessed(
+              refund.id,
+              refund.paymentId,
+              result.id,
+            );
+          } else {
+            // A successful POST acknowledges creation, not settlement. Keep
+            // the refund in the durable processing state until a webhook or
+            // reconciliation proves the terminal provider status.
+            await this.prisma.refund.update({
+              where: { id: refund.id },
+              data: { status: RefundStatus.PROCESSING, providerRef: result.id },
+            });
+          }
         } catch (error) {
           const definitive =
             typeof error === "object" &&
@@ -1677,7 +1784,7 @@ export class PaymentsService {
     refundId: string,
     bookingId: string,
     amountPaise: bigint,
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; status: "pending" | "processed" }> {
     const credentials = Buffer.from(
       `${this.razorpayKeyId}:${this.razorpayKeySecret}`,
     ).toString("base64");
@@ -1697,12 +1804,21 @@ export class PaymentsService {
         signal: AbortSignal.timeout(10_000),
       },
     );
-    const body = (await response.json()) as { id?: string; error?: unknown };
+    const body = (await response.json()) as RazorpayRefundEntity & {
+      error?: unknown;
+    };
     if (!response.ok || !body.id)
       throw Object.assign(new Error("Razorpay refund was rejected"), {
         status: response.status,
       });
-    return { id: body.id };
+    if (body.payment_id && body.payment_id !== providerPaymentId)
+      throw new Error("Razorpay refund identity mismatch");
+    if (body.amount !== undefined && body.amount !== Number(amountPaise))
+      throw new Error("Razorpay refund amount mismatch");
+    const status = String(body.status ?? "").toLowerCase();
+    if (status !== "processed" && status !== "pending")
+      throw new Error("Razorpay refund has an unknown status");
+    return { id: body.id, status };
   }
 
   private readQuote(value: unknown): Quote {

@@ -1,5 +1,6 @@
 process.env.FINANCIAL_WORKER_ENABLED = "true";
 process.env.DATABASE_URL = "postgresql://local/test";
+process.env.SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE = "true";
 
 // Environment must be set before Nest evaluates ConfigModule.
 const workerModule =
@@ -10,6 +11,7 @@ const { validateWorkerConfig } = workerModule;
 const base = {
   FINANCIAL_WORKER_ENABLED: "true",
   DATABASE_URL: "postgresql://local/test",
+  SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE: "true",
 };
 
 describe("financial worker configuration", () => {
@@ -70,5 +72,12 @@ describe("financial worker configuration", () => {
     expect(() => validateWorkerConfig({
       ...base, REFUND_ENTITLEMENT_POLICY: "PROPORTIONAL",
     })).toThrow(/MANUAL_REVIEW/);
+  });
+
+  it("fails closed when the approved late-arrival policy is absent or disabled", () => {
+    expect(() => validateWorkerConfig({ ...base, SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE: undefined }))
+      .toThrow(/SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE=true/);
+    expect(() => validateWorkerConfig({ ...base, SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE: "false" }))
+      .toThrow(/SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE=true/);
   });
 });

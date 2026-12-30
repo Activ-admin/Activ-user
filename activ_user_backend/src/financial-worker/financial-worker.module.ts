@@ -12,6 +12,10 @@ export function validateWorkerConfig(config: Record<string, unknown>) {
       "FINANCIAL_WORKER_ENABLED=true is required for the worker process",
     );
   if (!config.DATABASE_URL) throw new Error("DATABASE_URL is required");
+  if (config.SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE !== "true")
+    throw new Error(
+      "SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE=true is required for the approved settlement policy",
+    );
   if (config.FINANCIAL_TIMEZONE && config.FINANCIAL_TIMEZONE !== "Asia/Kolkata")
     throw new Error("FINANCIAL_TIMEZONE must be Asia/Kolkata");
   if (config.SETTLEMENT_BATCH_MODE && config.SETTLEMENT_BATCH_MODE !== "DAILY")

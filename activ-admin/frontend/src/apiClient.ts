@@ -177,6 +177,54 @@ export type AdminSettingsProfile = {
   updatedAt?: string;
 };
 
+export type FinancialLedgerReport = {
+  grossCustomerCollections: string;
+  customerRefunds: string;
+  netCustomerCollections: string;
+  grossPartnerCommission: string;
+  commissionReversals: string;
+  netPartnerCommission: string;
+  customerPlatformFees: string;
+  platformFeeReversals: string;
+  grossActivFeeRevenue: string;
+  netActivFeeRevenue: string;
+  commissionGst: string;
+  platformFeeGst: string;
+  gstReversals: string;
+  netGstLiability: string;
+  gstComponents: {
+    customer: { cgst: string; sgst: string; igst: string; utgst: string };
+    partner: { cgst: string; sgst: string; igst: string; utgst: string };
+  };
+  gstClassifications: { customerB2C: string; partnerB2B: string; partnerB2C: string };
+  partnerEntitlement: string;
+  platformFundedDiscounts: string;
+  gatewayExpenses: string;
+  payoutExpenses: string;
+  pendingStatutoryGstReconciliation: string;
+  reconciliation: {
+    residualPaise: string;
+    basis: string;
+    components: Array<{ key: string; label: string; amountPaise: string }>;
+    notes: string[];
+  };
+  reportingNotes: string[];
+};
+
+export type FinancialOperations = {
+  settlements: Array<{ status: string; provider: string; mode: string; count: string; amountPaise: string }>;
+  payouts: Array<{ status: string; provider: string; mode: string; count: string }>;
+  settlementMetrics: {
+    heldCount: number; heldAmountPaise: string;
+    pendingCount: number; pendingAmountPaise: string;
+    processingCount: number; processingAmountPaise: string;
+    completedCount: number; completedAmountPaise: string;
+    failedCount: number; failedAmountPaise: string;
+  };
+  payoutMetrics: { processingCount: number; confirmedCount: number; failedCount: number };
+  unallocatedPartnerEntitlementPaise: string;
+};
+
 const dataRequest = <T>(request: Promise<unknown>) => request as Promise<T>;
 
 const websiteRequest = async <T>(
@@ -284,6 +332,8 @@ export const AdminApi = {
   getDashboardOverview: () => dataRequest<any>(apiClient.get('/admin/dashboard/overview')),
   getDashboardRevenue: (days: number = 30) => dataRequest<any[]>(apiClient.get(`/admin/dashboard/revenue?days=${days}`)),
   getDashboardBookings: (days: number = 30) => dataRequest<any[]>(apiClient.get(`/admin/dashboard/bookings?days=${days}`)),
+  getFinancialLedgerReport: () => dataRequest<FinancialLedgerReport>(apiClient.get('/admin/finance/ledger-report')),
+  getFinancialOperations: () => dataRequest<FinancialOperations>(apiClient.get('/admin/finance/operations')),
 
   // Users
   getUsers: (params?: any) => dataRequest<ListResponse>(apiClient.get('/admin/users', { params })),

@@ -99,6 +99,8 @@ services:
         value: MANUAL_REVIEW
       - key: SETTLEMENT_BATCH_MODE
         value: DAILY
+      - key: SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE
+        value: "true"
       - key: SETTLEMENT_PROVIDER
         value: DISABLED
       - key: MINIMUM_PAYOUT_PAISE

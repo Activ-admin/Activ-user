@@ -6,6 +6,7 @@ import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:activ_user_app/features/home/presentation/widgets/location_permission_bottom_sheet.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 
 class LocationPermissionScreen extends StatefulWidget {
   const LocationPermissionScreen({super.key});
@@ -44,6 +45,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
         return;
       }
 
+      await CustomerLocationBillingService.instance.refreshLocation();
       // Permission granted, GPS enabled. Proceed to dashboard.
       _navigateToDashboard();
     } catch (e) {

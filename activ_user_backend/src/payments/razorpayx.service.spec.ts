@@ -127,20 +127,29 @@ describe("RazorpayX selected webhook events", () => {
 describe("RazorpayX recovery", () => {
   it("keeps a timed-out provider request unknown for stable-key recovery", async () => {
     const { service, prisma } = serviceWith({
+      PAYOUT_AUTOMATION_ENABLED: "true",
+      PAYOUT_KILL_SWITCH: "false",
+      SETTLEMENT_PROVIDER: "RAZORPAYX",
       RAZORPAYX_MODE: "TEST",
       RAZORPAYX_KEY_ID: "key",
       RAZORPAYX_KEY_SECRET: "secret",
       RAZORPAYX_ACCOUNT_NUMBER: "123",
     });
+    prisma.$executeRaw.mockResolvedValue(1);
     prisma.$queryRaw.mockResolvedValueOnce([
       {
         batch_id: "00000000-0000-4000-8000-000000000002",
         amount_paise: 100n,
         currency: "INR",
+        bank_account_id: "00000000-0000-4000-8000-000000000003",
+        bank_account_version: 1,
         fund_account_id: "fa_test",
       },
     ]);
-    const tx = { $executeRaw: jest.fn() };
+    const tx = {
+      $executeRaw: jest.fn(),
+      $queryRaw: jest.fn().mockResolvedValue([{ status: "REQUESTING" }]),
+    };
     prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
       work(tx),
     );
@@ -156,14 +165,92 @@ describe("RazorpayX recovery", () => {
     expect(values).not.toContain("CONFIRMED");
   });
 
+  it("keeps provider acceptance recoverable when the worker crashes before local confirmation", async () => {
+    const { service, prisma } = serviceWith({
+      PAYOUT_AUTOMATION_ENABLED: "true",
+      PAYOUT_KILL_SWITCH: "false",
+      SETTLEMENT_PROVIDER: "RAZORPAYX",
+      RAZORPAYX_MODE: "TEST",
+      RAZORPAYX_KEY_ID: "key",
+      RAZORPAYX_KEY_SECRET: "secret",
+      RAZORPAYX_ACCOUNT_NUMBER: "123",
+    });
+    const attempt = "00000000-0000-4000-8000-000000000101";
+    const batch = "00000000-0000-4000-8000-000000000102";
+    prisma.$queryRaw.mockResolvedValueOnce([
+      {
+        batch_id: batch,
+        amount_paise: 100n,
+        currency: "INR",
+        bank_account_id: "00000000-0000-4000-8000-000000000103",
+        bank_account_version: 1,
+        fund_account_id: "fa_test",
+      },
+    ]);
+    prisma.$executeRaw.mockResolvedValue(1);
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ status: "REQUESTING" }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    };
+    prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
+      work(tx),
+    );
+    jest.spyOn(service, "request").mockResolvedValue({
+      id: "pout_accepted_before_crash",
+      status: "pending",
+      amount: 100,
+      currency: "INR",
+    });
+    jest
+      .spyOn(service, "applyPayout")
+      .mockRejectedValue(new Error("synthetic worker crash"));
+
+    await service.submitAttempt({ id: attempt, idempotencyKey: "stable-key" });
+
+    expect(service.request).toHaveBeenCalledWith(
+      "/payouts",
+      expect.objectContaining({ method: "POST", idempotencyKey: "stable-key" }),
+    );
+    const values = tx.$executeRaw.mock.calls.flatMap((call) => call.slice(1));
+    expect(values).toContain("UNKNOWN");
+    expect(values).toContain(batch);
+    expect(prisma.$executeRaw.mock.calls.flatMap((call) => call.slice(1))).toContain(
+      "pout_accepted_before_crash",
+    );
+  });
+
+  it("does not submit recovery attempts while payout automation is disabled", async () => {
+    const { service, prisma } = serviceWith({
+      RAZORPAYX_MODE: "TEST",
+      RAZORPAYX_KEY_ID: "key",
+      RAZORPAYX_KEY_SECRET: "secret",
+      RAZORPAYX_ACCOUNT_NUMBER: "123",
+    });
+    prisma.$queryRaw.mockResolvedValue([
+      { id: "attempt", provider_reference: "pout_test" },
+    ]);
+    const request = jest
+      .spyOn(service, "request")
+      .mockResolvedValue({ id: "pout_test", status: "pending" });
+    jest.spyOn(service, "applyPayout").mockResolvedValue(undefined);
+    await service.reconcilePayouts();
+    expect(request).toHaveBeenCalledTimes(1);
+    await service.submitAttempt({
+      id: "attempt",
+      idempotencyKey: "stable-key",
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("uses only the matching account's available integer paise", async () => {
-    const { service } = serviceWith({ RAZORPAYX_ACCOUNT_NUMBER: "wanted" });
+    const { service, prisma } = serviceWith({ RAZORPAYX_ACCOUNT_NUMBER: "wanted" });
     jest.spyOn(service, "request").mockResolvedValue({
       items: [
         { account_number: "other", currency: "INR", available_amount: 9999 },
         { account_number: "wanted", currency: "INR", available_amount: 500 },
       ],
     });
+    prisma.$queryRaw.mockResolvedValue([{ total: 0n }]);
     await expect(service.hasFunding(501n)).resolves.toBe(false);
     await expect(service.hasFunding(500n)).resolves.toBe(true);
   });
@@ -176,24 +263,47 @@ describe("RazorpayX recovery", () => {
     async (reversed, sourceAccount, eventType) => {
       const { service } = serviceWith({ RAZORPAYX_MODE: "TEST" });
       const tx = {
-        $queryRaw: jest.fn()
-          .mockResolvedValueOnce([{
-            id: "allocation", booking_id: "booking", venue_id: "venue",
-            amount_paise: 500n, partner_id: "partner", currency: "INR",
-          }])
-          .mockResolvedValueOnce(reversed ? [{ exists: true }] : [{ id: "entry" }])
+        $queryRaw: jest
+          .fn()
+          .mockResolvedValueOnce([
+            {
+              id: "allocation",
+              booking_id: "booking",
+              venue_id: "venue",
+              amount_paise: 500n,
+              partner_id: "partner",
+              currency: "INR",
+            },
+          ])
+          .mockResolvedValueOnce(
+            reversed ? [{ exists: true }] : [{ id: "entry" }],
+          )
           .mockResolvedValueOnce([{ id: "entry" }]),
         $executeRaw: jest.fn().mockResolvedValue(1),
       };
-      if (!reversed) tx.$queryRaw.mockReset()
-        .mockResolvedValueOnce([{
-          id: "allocation", booking_id: "booking", venue_id: "venue",
-          amount_paise: 500n, partner_id: "partner", currency: "INR",
-        }])
-        .mockResolvedValueOnce([{ id: "entry" }]);
-      const postings = jest.spyOn(service, "insertPostings").mockResolvedValue(undefined);
+      if (!reversed)
+        tx.$queryRaw
+          .mockReset()
+          .mockResolvedValueOnce([
+            {
+              id: "allocation",
+              booking_id: "booking",
+              venue_id: "venue",
+              amount_paise: 500n,
+              partner_id: "partner",
+              currency: "INR",
+            },
+          ])
+          .mockResolvedValueOnce([{ id: "entry" }]);
+      const postings = jest
+        .spyOn(service, "insertPostings")
+        .mockResolvedValue(undefined);
       await service.recoverBatchEntitlement(
-        tx, "attempt", "batch", eventType, reversed,
+        tx,
+        "attempt",
+        "batch",
+        eventType,
+        reversed,
       );
       expect(postings).toHaveBeenCalledWith(tx, expect.any(String), "INR", [
         { account: sourceAccount, amount: 500n },
@@ -207,7 +317,10 @@ describe("RazorpayX recovery", () => {
     const { service, prisma } = serviceWith({ RAZORPAYX_MODE: "TEST" });
     prisma.$queryRaw.mockResolvedValue([]);
     const request = jest.spyOn(service, "request");
-    await service.submitAttempt({ id: "attempt", idempotencyKey: "stable-key" });
+    await service.submitAttempt({
+      id: "attempt",
+      idempotencyKey: "stable-key",
+    });
     expect(request).not.toHaveBeenCalled();
   });
 });

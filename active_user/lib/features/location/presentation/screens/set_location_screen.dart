@@ -11,6 +11,7 @@ import 'package:activ_user_app/features/home/presentation/widgets/location_permi
 import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 
 import '../widgets/current_location_card.dart';
 import '../widgets/location_list_item.dart';
@@ -158,8 +159,6 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
     }
   }
 
-
-
   void _showPermissionPopup(LocationState state) {
     if (!mounted) return;
     showLocationPermissionBottomSheet(
@@ -202,22 +201,17 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
         return;
       }
 
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-      final location = await LocationSearchService.instance.reverseGeocode(
-        position.latitude,
-        position.longitude,
-      );
+      final location = await CustomerLocationBillingService.instance
+          .refreshLocation(requestPermission: true, force: true);
+      if (location == null) {
+        throw Exception('Unable to resolve your current state');
+      }
       await _selectLocation(location);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.toString())));
     } finally {
       if (mounted) setState(() => _isFetchingLocation = false);
     }
@@ -228,178 +222,179 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
   String _operatingCityTitle(Map<String, dynamic> city) {
     final name = city['city']?.toString() ?? '';
     final state = city['state']?.toString() ?? '';
-    return [
-      if (name.isNotEmpty) name,
-      if (state.isNotEmpty) state,
-    ].join(', ');
+    return [if (name.isNotEmpty) name, if (state.isNotEmpty) state].join(', ');
   }
 
   @override
   Widget build(BuildContext context) {
-    return AppBackground(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: const AppHeader(title: 'Set Location'),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16.0, 32.0, 16.0, 32.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AppSearchBar(
-              controller: _searchController,
-              hintText: 'Search city, area or locality',
-              onChanged: _onSearchChanged,
-            ),
-            const SizedBox(height: 16),
-            if (!_isTyping) ...[
-              CurrentLocationCard(
-                isLoading: _isFetchingLocation,
-                subtitle: _isFetchingLocation ? 'Locating you...' : null,
-                onTap: _handleCurrentLocationTap,
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: const AppHeader(title: 'Set Location'),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16.0, 32.0, 16.0, 32.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppSearchBar(
+                controller: _searchController,
+                hintText: 'Search city, area or locality',
+                onChanged: _onSearchChanged,
               ),
-              const SizedBox(height: 32),
-              if (_selectedCityName != null) ...[
+              const SizedBox(height: 16),
+              if (!_isTyping) ...[
+                CurrentLocationCard(
+                  isLoading: _isFetchingLocation,
+                  subtitle: _isFetchingLocation ? 'Locating you...' : null,
+                  onTap: _handleCurrentLocationTap,
+                ),
+                const SizedBox(height: 32),
+                if (_selectedCityName != null) ...[
+                  AppText.medium(
+                    'Popular areas in ${_selectedCityName!.toLowerCase()}',
+                    fontSize: 16,
+                    color: AppColors.grey99,
+                  ),
+                  const SizedBox(height: 16),
+                  if (_isLoadingAreas)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    )
+                  else if (_popularAreas.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: AppText(
+                        'No popular areas found.',
+                        color: AppColors.grey99,
+                      ),
+                    )
+                  else ...[
+                    ...(_showAllAreas ? _popularAreas : _popularAreas.take(5))
+                        .map(
+                          (area) => Padding(
+                            padding: const EdgeInsets.only(bottom: 20.0),
+                            child: LocationListItem(
+                              title: area.mainText,
+                              onTap: () => _selectSuggestion(area),
+                            ),
+                          ),
+                        ),
+                    if (_popularAreas.length > 5 && !_showAllAreas)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: InkWell(
+                          onTap: () => setState(() => _showAllAreas = true),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AppText(
+                                'See More',
+                                color: AppColors.textPrimary,
+                                fontSize: 14,
+                              ),
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: AppColors.primary,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                  const Divider(color: AppColors.lightGreyBorder, height: 24),
+                ],
                 AppText.medium(
-                  'Popular areas in ${_selectedCityName!.toLowerCase()}',
+                  'Cities We Operate In',
                   fontSize: 16,
                   color: AppColors.grey99,
                 ),
                 const SizedBox(height: 16),
-                if (_isLoadingAreas)
+                if (_isLoadingCities)
+                  const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary),
+                  )
+                else if (_operatingCities.isEmpty)
+                  AppText(
+                    'No operating cities available right now.',
+                    color: AppColors.grey99,
+                  )
+                else
+                  ..._operatingCities.map(
+                    (city) => Padding(
+                      padding: const EdgeInsets.only(bottom: 20.0),
+                      child: LocationListItem(
+                        title: _operatingCityTitle(city),
+                        onTap: () {
+                          final cityName = _operatingCityTitle(city);
+                          unawaited(_loadPopularAreasForCity(cityName));
+                        },
+                      ),
+                    ),
+                  ),
+              ] else ...[
+                if (_isSearching)
                   const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
+                    padding: EdgeInsets.only(top: 24),
                     child: Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
+                      child: CircularProgressIndicator(
+                        color: AppColors.primary,
+                      ),
                     ),
                   )
-                else if (_popularAreas.isEmpty)
+                else if (_searchError != null)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.only(top: 24),
+                    child: AppText(_searchError!, color: AppColors.grey99),
+                  )
+                else if (_suggestions.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 24),
                     child: AppText(
-                      'No popular areas found.',
+                      'No locations found',
                       color: AppColors.grey99,
                     ),
                   )
-                else ...[
-                  ...(_showAllAreas
-                          ? _popularAreas
-                          : _popularAreas.take(5))
-                      .map(
-                    (area) => Padding(
+                else
+                  ..._suggestions.map(
+                    (suggestion) => Padding(
                       padding: const EdgeInsets.only(bottom: 20.0),
-                      child: LocationListItem(
-                        title: area.mainText,
-                        onTap: () => _selectSuggestion(area),
-                      ),
-                    ),
-                  ),
-                  if (_popularAreas.length > 5 && !_showAllAreas)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: InkWell(
-                        onTap: () => setState(() => _showAllAreas = true),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AppText(
-                              'See More',
-                              color: AppColors.textPrimary,
-                              fontSize: 14,
-                            ),
-                            const SizedBox(width: 6),
-                            const Icon(
-                              Icons.chevron_right,
-                              color: AppColors.primary,
-                              size: 18,
-                            ),
-                          ],
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.location_on_outlined,
+                          color: AppColors.yellowColorLight,
                         ),
+                        title: AppText.small(
+                          suggestion.mainText,
+                          color: AppColors.textPrimary,
+                          fontSize: 18,
+                        ),
+                        subtitle: suggestion.secondaryText.isNotEmpty
+                            ? AppText(
+                                suggestion.secondaryText,
+                                color: AppColors.grey99,
+                              )
+                            : null,
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          color: AppColors.white,
+                        ),
+                        onTap: () => _selectSuggestion(suggestion),
                       ),
                     ),
-                ],
-                const Divider(color: AppColors.lightGreyBorder, height: 24),
+                  ),
               ],
-              AppText.medium(
-                'Cities We Operate In',
-                fontSize: 16,
-                color: AppColors.grey99,
-              ),
-              const SizedBox(height: 16),
-              if (_isLoadingCities)
-                const Center(
-                  child: CircularProgressIndicator(color: AppColors.primary),
-                )
-              else if (_operatingCities.isEmpty)
-                AppText(
-                  'No operating cities available right now.',
-                  color: AppColors.grey99,
-                )
-              else
-                ..._operatingCities.map(
-                  (city) => Padding(
-                    padding: const EdgeInsets.only(bottom: 20.0),
-                    child: LocationListItem(
-                      title: _operatingCityTitle(city),
-                      onTap: () {
-                        final cityName = _operatingCityTitle(city);
-                        unawaited(_loadPopularAreasForCity(cityName));
-                      },
-                    ),
-                  ),
-                ),
-            ] else ...[
-              if (_isSearching)
-                const Padding(
-                  padding: EdgeInsets.only(top: 24),
-                  child: Center(
-                    child: CircularProgressIndicator(color: AppColors.primary),
-                  ),
-                )
-              else if (_searchError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 24),
-                  child: AppText(_searchError!, color: AppColors.grey99),
-                )
-              else if (_suggestions.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 24),
-                  child: AppText(
-                    'No locations found',
-                    color: AppColors.grey99,
-                  ),
-                )
-              else
-                ..._suggestions.map(
-                  (suggestion) => Padding(
-                    padding: const EdgeInsets.only(bottom: 20.0),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(
-                        Icons.location_on_outlined,
-                        color: AppColors.yellowColorLight,
-                      ),
-                      title: AppText.small(
-                        suggestion.mainText,
-                        color: AppColors.textPrimary,
-                        fontSize: 18,
-                      ),
-                      subtitle: suggestion.secondaryText.isNotEmpty
-                          ? AppText(
-                              suggestion.secondaryText,
-                              color: AppColors.grey99,
-                            )
-                          : null,
-                      trailing: const Icon(
-                        Icons.chevron_right,
-                        color: AppColors.white,
-                      ),
-                      onTap: () => _selectSuggestion(suggestion),
-                    ),
-                  ),
-                ),
             ],
-          ],
+          ),
         ),
       ),
-    ));
+    );
   }
 }

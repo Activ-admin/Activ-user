@@ -11,7 +11,7 @@ describePostgres("Batch A activity policy acceptance A-I", () => {
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test") throw new Error("Isolated test database required");
+    if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}`) throw new Error("Isolated test database required");
     prisma = new PrismaService({ datasources: { db: { url: url.toString() } } });
     await prisma.$connect();
   });
@@ -36,9 +36,10 @@ describePostgres("Batch A activity policy acceptance A-I", () => {
     const venueB = await prisma.venue.create({ data: { partnerId: partner.id, name: `Batch A venue B ${suffix}`, cityCode: `batch-b-${suffix}`, latitude: 1, longitude: 1, status: "PUBLISHED", policyVersion: "batch-a" } });
     const activity = await prisma.activity.create({ data: { sportCode: `BA-${suffix}`, name: `Batch A activity ${suffix}`, status: "PUBLISHED" } });
     await prisma.venueActivity.createMany({ data: [{ venueId: venueA.id, activityId: activity.id, status: "APPROVED" }, { venueId: venueB.id, activityId: activity.id, status: "APPROVED" }] });
-    const actor = await prisma.user.create({ data: { phoneE164: `+919${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "9")}` } });
+    const actor = await prisma.user.create({ data: { phoneE164: `+919${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "9")}`, preferences: { billingStateCode: "33" } } });
     const fees = new (require("../../src/admin/platform-fees.service").PlatformFeesService)(prisma, { get: jest.fn((_key: string, fallback?: unknown) => fallback) });
     const fee = await fees.publish(venueA.id, { rateBps: 200, effectiveFrom: new Date(Date.now() - 86_400_000).toISOString(), reason: "Batch A fee" }, actor.id);
+    await fees.publish(venueB.id, { rateBps: 200, effectiveFrom: new Date(Date.now() - 86_400_000).toISOString(), reason: "Batch A venue B fee" }, actor.id);
     return { suffix, partner, venueA, venueB, activity, actor, fee };
   }
 

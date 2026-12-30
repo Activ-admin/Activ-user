@@ -15,6 +15,8 @@ describePostgres("platform fee authenticated HTTP authorization", () => {
   let address: { port: number };
   let adminToken: string;
   let userToken: string;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalDirectUrl = process.env.DIRECT_URL;
   const ids = { admin: randomUUID(), user: randomUUID(), sessionAdmin: randomUUID(), sessionUser: randomUUID(), partner: randomUUID(), venue: randomUUID() };
 
   const request = (method: string, path: string, body?: unknown, token?: string) =>
@@ -38,7 +40,9 @@ describePostgres("platform fee authenticated HTTP authorization", () => {
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test" || !process.env.ACTIV_PG_TEST_MARKER) throw new Error("Isolated test database required");
+    if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}` || !process.env.ACTIV_PG_TEST_MARKER) throw new Error("Isolated test database required");
+    process.env.DATABASE_URL = url.toString();
+    process.env.DIRECT_URL = url.toString();
     moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix("api/v1");
@@ -71,6 +75,8 @@ describePostgres("platform fee authenticated HTTP authorization", () => {
     await prisma?.user.deleteMany({ where: { id: { in: [ids.admin, ids.user] } } }).catch(() => undefined);
     await app?.close();
     await moduleRef?.close();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = originalDatabaseUrl;
+    if (originalDirectUrl === undefined) delete process.env.DIRECT_URL; else process.env.DIRECT_URL = originalDirectUrl;
   });
 
   it("publishes, previews, lists history, resets and accepts explicit zero through HTTP", async () => {

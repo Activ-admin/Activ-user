@@ -1025,6 +1025,7 @@ model PaymentWebhookEvent {
   status              String
   processingStartedAt DateTime? @map("processing_started_at")
   leaseExpiresAt      DateTime? @map("lease_expires_at")
+  claimToken          String?   @map("claim_token") @db.Uuid
   attemptCount        Int       @default(0) @map("attempt_count")
   nextAttemptAt       DateTime  @default(now()) @map("next_attempt_at")
   receivedAt          DateTime  @default(now()) @map("received_at")
@@ -1303,6 +1304,9 @@ model SettlementBatch {
   amountPaise        BigInt   @map("amount_paise")
   eligibilityAt      DateTime @map("eligibility_at")
   holdReason         String?  @map("hold_reason")
+  finalizationCutoffAt DateTime? @map("finalization_cutoff_at")
+  finalizedAt        DateTime? @map("finalized_at")
+  closingEvidence    Json?    @map("closing_evidence")
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @default(now()) @map("updated_at")
 

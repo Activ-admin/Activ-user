@@ -274,6 +274,47 @@ export class AuthService {
     });
   }
 
+  async updateBillingProfile(
+    userId: string,
+    billingStateCode: string,
+    metadata: {
+      source?: string;
+      confirmationStatus?: string;
+      detectedAt?: string;
+    } = {},
+  ) {
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { preferences: true },
+    });
+    const preferences =
+      current?.preferences &&
+      typeof current.preferences === "object" &&
+      !Array.isArray(current.preferences)
+        ? (current.preferences as Record<string, Prisma.InputJsonValue>)
+        : {};
+    const detectedAt = metadata.detectedAt
+      ? new Date(metadata.detectedAt)
+      : null;
+    const next = {
+      ...preferences,
+      billingStateCode: billingStateCode.trim(),
+      billingStateSource:
+        metadata.source?.trim() || preferences.billingStateSource || "MANUAL",
+      billingStateConfirmationStatus:
+        metadata.confirmationStatus?.trim() ||
+        preferences.billingStateConfirmationStatus ||
+        "CONFIRMED",
+      ...(detectedAt && !Number.isNaN(detectedAt.getTime())
+        ? { billingStateDetectedAt: detectedAt.toISOString() }
+        : {}),
+      billingStateConfirmedAt: new Date().toISOString(),
+    };
+    return this.updateProfile(userId, {
+      preferences: next,
+    });
+  }
+
   async logout(sessionId: string): Promise<{ revoked: true }> {
     await this.prisma.session.updateMany({
       where: { id: sessionId, revokedAt: null },

@@ -31,6 +31,7 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
           RAZORPAYX_MODE: "TEST",
           PAYOUT_FAKE_PROVIDER_ENABLED: "false",
           REFUND_ENTITLEMENT_POLICY: "MANUAL_REVIEW",
+          SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE: "true",
           ...values,
         })[key],
     ),
@@ -40,7 +41,7 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
     if (
       url.hostname !== "127.0.0.1" ||
-      url.pathname !== "/activ_integration_test" ||
+      url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}` ||
       url.username !== "activ_integration" ||
       !process.env.ACTIV_PG_TEST_MARKER
     )
@@ -133,6 +134,7 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
   async function createCapture(
     entitlementPaise: number,
     commissionPaise: number,
+    owner: { partnerId?: string; venueId?: string } = {},
   ) {
     const bookingId = randomUUID();
     const paymentId = randomUUID();
@@ -206,8 +208,8 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
       `payment-captured:${paymentId}`,
       bookingId,
       paymentId,
-      venueId,
-      partnerId,
+      owner.venueId ?? venueId,
+      owner.partnerId ?? partnerId,
       JSON.stringify(snapshot),
     );
     await prisma.$executeRawUnsafe(
@@ -277,8 +279,9 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
         status: string;
         hold_reason: string;
         amount_paise: bigint;
+        finalized_at: Date | null;
       }>
-    >`SELECT id, status, hold_reason, amount_paise FROM settlement_batches
+    >`SELECT id, status, hold_reason, amount_paise, finalized_at FROM settlement_batches
        WHERE id IN (
          SELECT batch_id FROM settlement_allocations
          WHERE journal_entry_id IN (${Prisma.join([
@@ -292,6 +295,27 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
       hold_reason: "SETTLEMENT_PROVIDER_DISABLED",
       amount_paise: 2_000n,
     });
+    expect(batches[0].finalized_at).not.toBeNull();
+    const finalizedBatch = await prisma.settlementBatch.findUniqueOrThrow({
+      where: { id: batches[0].id },
+      select: { amountPaise: true, cycleDate: true, finalizedAt: true },
+    });
+    const late = await createCapture(700, 100);
+    await (service as any).generateSettlementBatches();
+    const lateBatch = await prisma.$queryRaw<Array<{ cycle_date: Date; amount_paise: bigint }>>`
+      SELECT batch.cycle_date, batch.amount_paise
+      FROM settlement_batches batch
+      JOIN settlement_allocations allocation ON allocation.batch_id = batch.id
+      WHERE allocation.journal_entry_id = ${late.journalId}::uuid`;
+    expect(lateBatch).toHaveLength(1);
+    expect(lateBatch[0].cycle_date.getTime()).toBeGreaterThan(finalizedBatch.cycleDate.getTime());
+    expect(lateBatch[0].amount_paise).toBe(700n);
+    const finalizedAfterLate = await prisma.settlementBatch.findUniqueOrThrow({
+      where: { id: batches[0].id },
+      select: { amountPaise: true, finalizedAt: true },
+    });
+    expect(finalizedAfterLate.amountPaise).toBe(finalizedBatch.amountPaise);
+    expect(finalizedAfterLate.finalizedAt).toEqual(finalizedBatch.finalizedAt);
     const allocations = await prisma.$queryRaw<
       Array<{
         journal_entry_id: string;
@@ -309,8 +333,12 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
 
     await (service as any).generateSettlementBatches();
     expect(await prisma.settlementAllocation.count({ where: { journalEntryId: { in: [first.journalId, second.journalId] } } })).toBe(2);
-    expect(await prisma.settlementBatch.count({ where: { partnerId } })).toBe(1);
-    expect(await prisma.payoutAttempt.count()).toBe(0);
+    expect(await prisma.settlementBatch.count({ where: { partnerId } })).toBe(2);
+    const payoutAttempts = await prisma.$queryRaw<Array<{ count: bigint }>>`
+      SELECT count(*)::bigint count FROM payout_attempts attempt
+      JOIN settlement_batches batch ON batch.id = attempt.batch_id
+      WHERE batch.partner_id = ${partnerId}::uuid`;
+    expect(payoutAttempts[0]?.count ?? 0n).toBe(0n);
 
     const commissions = await prisma.$queryRaw<Array<{ amount: bigint }>>`
       SELECT sum(p.amount_paise)::bigint amount
@@ -399,6 +427,107 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
     ).toBe(1);
   });
 
+  it("uses all three venue cutoffs, including pending gateway evidence, before finalizing one batch", async () => {
+    const partner = randomUUID();
+    const bank = randomUUID();
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO partners (id, legal_name, status, updated_at)
+       VALUES ($1::uuid, 'Three Venue Settlement Partner', 'ACTIVE', now())`,
+      partner,
+    );
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO partner_business_profiles
+       (id, partner_id, business_name, kyc_status, updated_at)
+       VALUES ($1::uuid, $2::uuid, 'Three Venue Settlement Partner', 'APPROVED', now())`,
+      randomUUID(),
+      partner,
+    );
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO partner_bank_accounts
+       (id, partner_id, account_holder_name, bank_name, account_number,
+        account_number_last4, ifsc_code, status, is_primary, reviewed_at,
+        beneficiary_approved_at, updated_at)
+       VALUES ($1::uuid, $2::uuid, 'Three Venue Holder', 'Three Venue Bank',
+        '0000000011', '0011', 'THREE000001', 'APPROVED', true, now(), now(), now())`,
+      bank,
+      partner,
+    );
+    const venues = [
+      { id: randomUUID(), cutoff: 1200 },
+      { id: randomUUID(), cutoff: 1260 },
+      { id: randomUUID(), cutoff: 1380 },
+    ];
+    for (const [index, venue] of venues.entries())
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO venues
+         (id, partner_id, name, city_code, latitude, longitude, status,
+          policy_version, financial_cutoff_minutes)
+         VALUES ($1::uuid, $2::uuid, $3, $4, 1, 1, 'PUBLISHED', 'test', $5)`,
+        venue.id,
+        partner,
+        `Three Venue ${index}`,
+        `three-venue-${venue.id}`,
+        venue.cutoff,
+      );
+    const captures = await Promise.all([
+      createCapture(800, 200, { partnerId: partner, venueId: venues[0].id }),
+      createCapture(900, 100, { partnerId: partner, venueId: venues[1].id }),
+      createCapture(700, 100, { partnerId: partner, venueId: venues[2].id }),
+    ]);
+    await prisma.payment.update({
+      where: { id: captures[2].paymentId },
+      data: { gatewaySettledAt: null },
+    });
+
+    await (service as any).generateSettlementBatches();
+    const batch = await prisma.$queryRaw<
+      Array<{ id: string; finalized_at: Date | null; closing_evidence: unknown }>
+    >`
+      SELECT batch.id, batch.finalized_at, batch.closing_evidence
+      FROM settlement_batches batch
+      JOIN settlement_allocations allocation ON allocation.batch_id = batch.id
+      WHERE allocation.journal_entry_id = ${captures[0].journalId}::uuid`;
+    expect(batch).toHaveLength(1);
+    expect(batch[0].finalized_at).not.toBeNull();
+    const evidence = batch[0].closing_evidence as Array<{ venueId: string; cutoffMinutes: number }>;
+    expect(evidence.map((item) => item.cutoffMinutes).sort((a, b) => a - b)).toEqual([1200, 1260, 1380]);
+    expect(await prisma.settlementAllocation.count({
+      where: { journalEntryId: captures[2].journalId },
+    })).toBe(0);
+    expect(await prisma.settlementAllocation.count({
+      where: { journalEntryId: { in: captures.slice(0, 2).map((capture) => capture.journalId) } },
+    })).toBe(2);
+  });
+
+  it("keeps finalized closing evidence immutable when the venue schedule changes", async () => {
+    const before = await prisma.$queryRaw<
+      Array<{ id: string; venue_id: string; finalized_at: Date | null; closing_evidence: unknown }>
+    >`SELECT batch.id, batch.finalized_at, batch.closing_evidence
+       , allocation.venue_id
+       FROM settlement_batches batch
+       JOIN settlement_allocations allocation ON allocation.batch_id = batch.id
+       WHERE batch.finalized_at IS NOT NULL
+       ORDER BY batch.created_at LIMIT 1`;
+    expect(before).toHaveLength(1);
+    expect(before[0].finalized_at).not.toBeNull();
+
+    await prisma.$executeRawUnsafe(
+      `UPDATE venues SET financial_cutoff_minutes = 1380 WHERE id = $1::uuid`,
+      before[0].venue_id,
+    );
+    await (service as any).finalizeDueSettlementBatches();
+    const after = await prisma.settlementBatch.findUniqueOrThrow({
+      where: { id: before[0].id },
+      select: { finalizedAt: true, closingEvidence: true },
+    });
+    expect(after.finalizedAt).toEqual(before[0].finalized_at);
+    expect(after.closingEvidence).toEqual(before[0].closing_evidence);
+    await prisma.$executeRawUnsafe(
+      `UPDATE venues SET financial_cutoff_minutes = 0 WHERE id = $1::uuid`,
+      before[0].venue_id,
+    );
+  });
+
   it("rolls a failed allocation transaction back completely", async () => {
     const capture = await createCapture(777, 1);
     const before = await prisma.settlementBatch.findFirstOrThrow();
@@ -429,6 +558,109 @@ describePostgres("settlement and refund safety on PostgreSQL", () => {
     ).toMatchObject({
       amountPaise: before.amountPaise,
     });
+  });
+
+  it("rolls back a finalization crash and safely finalizes the same batch after restart", async () => {
+    await prisma.$executeRawUnsafe(
+      `UPDATE venues SET financial_cutoff_minutes = 1260 WHERE id = $1::uuid`,
+      venueId,
+    );
+    const capture = await createCapture(778, 1);
+    const batchId = randomUUID();
+    const allocationId = randomUUID();
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO settlement_batches
+       (id, idempotency_key, partner_id, bank_account_id, bank_account_version,
+        currency, cycle_date, provider, status, amount_paise, eligibility_at,
+        hold_reason, finalization_cutoff_at)
+       SELECT $1::uuid, $2, j.partner_id, $3::uuid, 1, j.currency,
+        (j.capture_at + interval '330 minutes')::date, 'DISABLED', 'HELD',
+        779, now() - interval '1 minute', 'SETTLEMENT_PROVIDER_DISABLED',
+        now() - interval '1 minute'
+       FROM financial_journal_entries j WHERE j.id = $4::uuid`,
+      batchId,
+      `settlement:finalization-crash:${batchId}`,
+      bankId,
+      capture.journalId,
+    );
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO settlement_allocations
+       (id, batch_id, journal_entry_id, booking_id, venue_id, amount_paise)
+       SELECT $1::uuid, $2::uuid, j.id, j.booking_id, j.venue_id, 779
+       FROM financial_journal_entries j WHERE j.id = $3::uuid`,
+      allocationId,
+      batchId,
+      capture.journalId,
+    );
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION activ_test_reject_finalization() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN
+        IF OLD.finalized_at IS NULL AND NEW.finalized_at IS NOT NULL THEN
+          RAISE EXCEPTION 'synthetic finalization crash';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER activ_test_reject_finalization
+      BEFORE UPDATE ON settlement_batches
+      FOR EACH ROW EXECUTE FUNCTION activ_test_reject_finalization()`);
+    try {
+      await expect((service as any).finalizeDueSettlementBatches()).rejects.toThrow(
+        /synthetic finalization crash/i,
+      );
+    } finally {
+      await prisma.$executeRawUnsafe(
+        `DROP TRIGGER IF EXISTS activ_test_reject_finalization ON settlement_batches`,
+      );
+      await prisma.$executeRawUnsafe(
+        `DROP FUNCTION IF EXISTS activ_test_reject_finalization()`,
+      );
+      await prisma.$executeRawUnsafe(
+        `UPDATE venues SET financial_cutoff_minutes = 0 WHERE id = $1::uuid`,
+        venueId,
+      );
+    }
+
+    const interrupted = await prisma.$queryRaw<
+      Array<{ id: string; finalized_at: Date | null; amount_paise: bigint }>
+    >`SELECT batch.id, batch.finalized_at, batch.amount_paise
+       FROM settlement_batches batch
+       JOIN settlement_allocations allocation ON allocation.batch_id = batch.id
+       WHERE batch.id = ${batchId}::uuid`;
+    expect(interrupted).toHaveLength(1);
+    expect(interrupted[0]).toMatchObject({
+      finalized_at: null,
+      amount_paise: 779n,
+    });
+
+    // A fresh worker instance represents a restart. It must finalize the
+    // durable pre-finalization batch exactly once.
+    const restarted = new FinancialWorkerService(
+      prisma,
+      {} as never,
+      config() as never,
+      payoutProvider as never,
+    ) as any;
+    await restarted.finalizeDueSettlementBatches();
+    const finalized = await prisma.$queryRaw<
+      Array<{ finalized_at: Date | null; amount_paise: bigint }>
+    >`SELECT batch.finalized_at, batch.amount_paise
+       FROM settlement_batches batch
+       JOIN settlement_allocations allocation ON allocation.batch_id = batch.id
+       WHERE allocation.journal_entry_id = ${capture.journalId}::uuid`;
+    expect(finalized[0].finalized_at).not.toBeNull();
+    expect(finalized[0].amount_paise).toBe(779n);
+
+    const finalizedAt = finalized[0].finalized_at;
+    await restarted.finalizeDueSettlementBatches();
+    const rerun = await prisma.settlementBatch.findFirstOrThrow({
+      where: { id: batchId },
+      select: { finalizedAt: true, amountPaise: true },
+    });
+    expect(rerun).toEqual({ finalizedAt, amountPaise: 779n });
+    expect(
+      await prisma.settlementAllocation.count({
+        where: { journalEntryId: capture.journalId },
+      }),
+    ).toBe(1);
   });
 
   it("creates one durable pre-allocation refund exception and preserves every payout-phase guard", async () => {

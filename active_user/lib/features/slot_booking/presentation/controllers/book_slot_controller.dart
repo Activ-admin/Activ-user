@@ -393,6 +393,21 @@ class BookSlotController extends Notifier<BookSlotState> {
     if (pending != null) return pending;
     final slotId = selectedSlotId;
     if (slotId == null) throw StateError('No slot selected');
+    // The backend is the final authority. This client-side check prevents a
+    // missing billing state from reaching a GST-enabled quote flow.
+    final profile = await ActivApiClient.instance.getProfile();
+    final preferences = profile['preferences'];
+    final billingState = preferences is Map
+        ? preferences['billingStateCode']?.toString()
+        : null;
+    if (!RegExp(
+      r'^(0[1-9]|[12][0-9]|3[0-8]|97|99)$',
+    ).hasMatch(billingState ?? '')) {
+      throw const ActivApiException(
+        'Select your billing state in Edit Profile before checkout.',
+        422,
+      );
+    }
     final selected = state.availability.firstWhere(
       (item) => item['slotId']?.toString() == slotId,
     );

@@ -1,6 +1,7 @@
 import {
   calculateGstComponents,
   fixedGstConfigFromEnvironment,
+  resolveDynamicGst,
   roundGstPaise,
 } from "./gst";
 
@@ -89,5 +90,35 @@ describe("fixed GST calculation", () => {
       "NODE_ENV=production and APP_ENV=test is contradictory",
     );
     process.env = previous;
+  });
+});
+
+describe("client-approved dynamic GST resolution", () => {
+  const base = {
+    supplierTaxProfileVersion: "activ-gst-v1",
+    customerBillingStateCode: "33",
+    partnerBillingStateCode: "03",
+    partnerGstin: "03AAACB2894G1ZX",
+    partnerGstinVerified: true,
+  } as const;
+
+  it("resolves the customer and partner fees independently", () => {
+    const resolved = resolveDynamicGst(base);
+    expect(resolved.supplier.stateCode).toBe("33");
+    expect(resolved.customer).toMatchObject({ classification: "B2C", jurisdiction: "INTRA_STATE" });
+    expect(resolved.partner).toMatchObject({ classification: "B2B", jurisdiction: "INTER_STATE" });
+    expect(calculateGstComponents(10_000n, resolved.customer.jurisdiction).totalPaise).toBe(1_800);
+    expect(calculateGstComponents(10_000n, resolved.partner.jurisdiction).igstPaise).toBe(1_800);
+  });
+
+  it("treats an unregistered partner as B2C using its billing state", () => {
+    const resolved = resolveDynamicGst({ ...base, partnerGstin: undefined, partnerGstinVerified: false });
+    expect(resolved.partner).toMatchObject({ classification: "B2C", jurisdiction: "INTER_STATE" });
+  });
+
+  it("fails closed when customer billing state is missing", () => {
+    expect(() => resolveDynamicGst({ ...base, customerBillingStateCode: undefined })).toThrow(
+      "Customer billing state is required",
+    );
   });
 });

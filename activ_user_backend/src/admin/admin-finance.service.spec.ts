@@ -13,13 +13,14 @@ describe("AdminFinanceService", () => {
         { pending_events: 0n, failed_events: 0n, ineligible_entries: 0n },
       ])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: "UNKNOWN", count: 2n }])
+      .mockResolvedValueOnce([{ status: "UNKNOWN", provider: "UNKNOWN", count: 2n }])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ closed_at: null }]);
+      .mockResolvedValueOnce([{ closed_at: null }])
+      .mockResolvedValueOnce([{ amount_paise: 0n }]);
     const service = new AdminFinanceService({ $queryRaw: queryRaw } as never);
 
     await expect(service.operations()).resolves.toMatchObject({
-      payouts: [{ status: "UNKNOWN", count: "2" }],
+      payouts: [{ status: "UNKNOWN", provider: "UNKNOWN", mode: "UNKNOWN", count: "2" }],
     });
   });
 });

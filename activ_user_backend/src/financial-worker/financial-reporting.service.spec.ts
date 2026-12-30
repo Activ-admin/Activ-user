@@ -23,7 +23,13 @@ describe("financial ledger semantic reporting", () => {
             payout_expenses: 0n,
           },
         ])
-        .mockResolvedValueOnce([{ pending: 1800n }]),
+        .mockResolvedValueOnce([{ pending: 1800n }])
+        .mockResolvedValueOnce([{
+          customer_refunds: 100000n,
+          settlement_allocations: 0n,
+          cancellation_entitlement_reversals: 0n,
+          commission_reversals: 0n,
+        }]),
     } as never;
 
     const report = await new FinancialReportingService(prisma).ledgerReport();

@@ -123,6 +123,53 @@ describe("PaymentsService Razorpay refund reconciliation", () => {
       service.reconcileRazorpayRefund("pay_original", "refund-local", 1000n),
     ).resolves.toBeNull();
   });
+
+  it.each(["pending", "processed"] as const)(
+    "keeps the POST result status for a %s refund instead of assuming settlement",
+    async (status) => {
+      jest.spyOn(global, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            id: `rf_${status}`,
+            payment_id: "pay_original",
+            amount: 1000,
+            status,
+          }),
+          { status: 200 },
+        ),
+      );
+      await expect(
+        service.createRazorpayRefund(
+          "pay_original",
+          "refund-local",
+          "booking-local",
+          1000n,
+        ),
+      ).resolves.toEqual({ id: `rf_${status}`, status });
+    },
+  );
+
+  it("rejects a refund POST whose provider identity or amount disagrees", async () => {
+    jest.spyOn(global, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: "rf_wrong",
+          payment_id: "pay_other",
+          amount: 1000,
+          status: "pending",
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(
+      service.createRazorpayRefund(
+        "pay_original",
+        "refund-local",
+        "booking-local",
+        1000n,
+      ),
+    ).rejects.toThrow("identity mismatch");
+  });
 });
 
 describe("PaymentsService Razorpay refund webhooks", () => {
@@ -248,14 +295,21 @@ describe("PaymentsService evidence invariants", () => {
     ).toBe("FINANCIAL_SNAPSHOT_AMOUNT_MISMATCH");
   });
 
-  it("rejects captured evidence without a provider capture timestamp", async () => {
+  it("does not treat Razorpay payment creation time as capture time", async () => {
+    const tx: any = {
+      payment: { findFirst: jest.fn().mockResolvedValue(null) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: any) => callback(tx)),
+    };
     await expect(
-      (serviceWith({}) as any).settleCapturedRazorpayPayment(
+      (serviceWith(prisma) as any).settleCapturedRazorpayPayment(
         "user",
         "payment",
         { id: "gateway-payment", order_id: "order", status: "captured" },
       ),
-    ).rejects.toThrow(/capture timestamp/i);
+    ).rejects.toThrow(/payment not found/i);
   });
 
   it("keeps the exception-review write and evidence event when confirmation throws", async () => {
@@ -409,10 +463,14 @@ describe("PaymentsService durable webhook claims", () => {
       $queryRaw: jest
         .fn()
         .mockResolvedValueOnce([
-          { payload: { event: "ignored" }, attempt_count: 1 },
+          {
+            payload: { event: "ignored" },
+            attempt_count: 1,
+            claim_token: "00000000-0000-4000-8000-000000000001",
+          },
         ])
         .mockResolvedValueOnce([]),
-      paymentWebhookEvent: { update: jest.fn().mockResolvedValue({}) },
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
     const service = serviceWith(prisma) as any;
     jest.spyOn(service, "processRazorpayWebhook").mockResolvedValue(undefined);
@@ -426,12 +484,14 @@ describe("PaymentsService durable webhook claims", () => {
 
   it("persists a retryable failure instead of leaving PROCESSING stuck", async () => {
     const prisma: any = {
-      $queryRaw: jest
-        .fn()
-        .mockResolvedValue([
-          { payload: { event: "payment.captured" }, attempt_count: 1 },
-        ]),
-      paymentWebhookEvent: { update: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          payload: { event: "payment.captured" },
+          attempt_count: 1,
+          claim_token: "00000000-0000-4000-8000-000000000002",
+        },
+      ]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
     const service = serviceWith(prisma) as any;
     jest
@@ -440,14 +500,7 @@ describe("PaymentsService durable webhook claims", () => {
     await expect(
       service.processInboxEvent("razorpay", "evt", true),
     ).rejects.toThrow("crash window");
-    expect(prisma.paymentWebhookEvent.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          status: "FAILED",
-          leaseExpiresAt: null,
-        }),
-      }),
-    );
+    expect(prisma.$executeRaw).toHaveBeenCalled();
   });
 });
 
@@ -477,13 +530,15 @@ describe("PaymentsService RazorpayX webhook security", () => {
     const prisma: any = {
       paymentWebhookEvent: {
         create: jest.fn().mockResolvedValue({}),
-        update: jest.fn().mockResolvedValue({}),
       },
-      $queryRaw: jest
-        .fn()
-        .mockResolvedValue([
-          { payload: JSON.parse(raw.toString()), attempt_count: 1 },
-        ]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          payload: JSON.parse(raw.toString()),
+          attempt_count: 1,
+          claim_token: "00000000-0000-4000-8000-000000000003",
+        },
+      ]),
     };
     const service = razorpayXServiceWith(prisma, adapter);
     const signature = createHmac("sha256", "secret").update(raw).digest("hex");
@@ -504,13 +559,15 @@ describe("PaymentsService RazorpayX webhook security", () => {
     const prisma: any = {
       paymentWebhookEvent: {
         create: jest.fn().mockResolvedValue({}),
-        update: jest.fn().mockResolvedValue({}),
       },
-      $queryRaw: jest
-        .fn()
-        .mockResolvedValue([
-          { payload: JSON.parse(raw.toString()), attempt_count: 1 },
-        ]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          payload: JSON.parse(raw.toString()),
+          attempt_count: 1,
+          claim_token: "00000000-0000-4000-8000-000000000004",
+        },
+      ]),
     };
     const service = new PaymentsService(
       prisma,

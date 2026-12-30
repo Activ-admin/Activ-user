@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Optional,
   ServiceUnavailableException,
@@ -13,8 +14,10 @@ import {
 import { partnerPolicyScopeApproved } from "./financial-policy-config";
 import {
   calculateGstComponents,
+  DYNAMIC_GST_CONFIG_VERSION,
   fixedGstConfigFromEnvironment,
   GstConfig,
+  resolveDynamicGst,
 } from "./gst";
 import { timePerfStage } from "../common/perf-timing";
 
@@ -47,7 +50,7 @@ export type FinancialQuote = {
   };
   gst?: {
     enabled: true;
-    configVersion: "fixed-18-v1";
+    configVersion: "fixed-18-v1" | "activ-gst-v1";
     rateBps: 1800;
     jurisdiction: string;
     partnerCommission: ReturnType<typeof calculateGstComponents>;
@@ -57,6 +60,14 @@ export type FinancialQuote = {
     finalPartnerEntitlementPaise: number;
     supplierTaxProfileVersion?: string;
     recipientTaxClassification?: "B2B" | "B2C" | "UNRESOLVED";
+    customerBillingStateCode?: string;
+    partnerBillingStateCode?: string;
+    partnerGstin?: string;
+    partnerGstinVerified?: boolean;
+    customerPlaceOfSupplyStateCode?: string;
+    partnerPlaceOfSupplyStateCode?: string;
+    customerRecipientClassification?: "B2B" | "B2C";
+    partnerRecipientClassification?: "B2B" | "B2C";
   };
 };
 
@@ -65,6 +76,26 @@ export type FinancialPolicyLocation = {
   stateCode: string;
   cityCode: string;
 };
+
+export type PartnerTaxProfileSource = {
+  state?: string | null;
+  gstNumber?: string | null;
+  kycStatus?: string | null;
+  onboardingStatus?: string | null;
+};
+
+export function mergePartnerTaxProfile(
+  businessProfile: PartnerTaxProfileSource | null | undefined,
+  venueProfile: PartnerTaxProfileSource | null | undefined,
+): PartnerTaxProfileSource {
+  return {
+    state:
+      businessProfile?.state?.trim() || venueProfile?.state?.trim() || null,
+    gstNumber: businessProfile?.gstNumber ?? null,
+    kycStatus: businessProfile?.kycStatus ?? null,
+    onboardingStatus: venueProfile?.onboardingStatus ?? null,
+  };
+}
 
 type PolicyCharge = {
   policyId: string;
@@ -142,11 +173,25 @@ export function buildFinancialQuote(
   const partnerNetBase = slotAmountPaise - partnerFunded;
   const platformFee = roundBpsPaise(net, customerPlatformFee.rateBps);
   const commission = roundBpsPaise(partnerNetBase, partnerCommission.rateBps);
+  const dynamicMode =
+    gst.enabled && gst.supplierTaxProfileVersion === DYNAMIC_GST_CONFIG_VERSION;
+  const dynamic = dynamicMode ? resolveDynamicGst(gst) : null;
+  if (dynamicMode && !dynamic) {
+    throw new Error(
+      "Dynamic GST resolution is required for GST-enabled quotes",
+    );
+  }
   const commissionGst = gst.enabled
-    ? calculateGstComponents(commission, gst.jurisdiction)
+    ? calculateGstComponents(
+        commission,
+        dynamic ? dynamic.partner.jurisdiction : gst.jurisdiction,
+      )
     : null;
   const platformFeeGst = gst.enabled
-    ? calculateGstComponents(platformFee, gst.jurisdiction)
+    ? calculateGstComponents(
+        platformFee,
+        dynamic ? dynamic.customer.jurisdiction : gst.jurisdiction,
+      )
     : null;
   const gstTotal =
     BigInt(commissionGst?.totalPaise ?? 0) +
@@ -180,9 +225,12 @@ export function buildFinancialQuote(
   if (gst.enabled && commissionGst && platformFeeGst)
     result.gst = {
       enabled: true,
-      configVersion: "fixed-18-v1",
+      configVersion: dynamic ? DYNAMIC_GST_CONFIG_VERSION : "fixed-18-v1",
       rateBps: 1800,
-      jurisdiction: gst.jurisdiction,
+      // A dynamic quote has independent customer and partner jurisdictions;
+      // exposing a fixed INTRA_STATE value here is misleading. The component
+      // objects remain the authoritative tax breakup.
+      jurisdiction: dynamic ? "DYNAMIC" : gst.jurisdiction,
       partnerCommission: commissionGst,
       customerPlatformFee: platformFeeGst,
       totalGstPaise: jsonNumber(gstTotal),
@@ -190,6 +238,14 @@ export function buildFinancialQuote(
       finalPartnerEntitlementPaise: jsonNumber(entitlement),
       supplierTaxProfileVersion: gst.supplierTaxProfileVersion,
       recipientTaxClassification: gst.recipientTaxClassification,
+      customerBillingStateCode: gst.customerBillingStateCode,
+      partnerBillingStateCode: gst.partnerBillingStateCode,
+      partnerGstin: gst.partnerGstin,
+      partnerGstinVerified: gst.partnerGstinVerified,
+      customerPlaceOfSupplyStateCode: dynamic?.customer.stateCode,
+      partnerPlaceOfSupplyStateCode: dynamic?.partner.stateCode,
+      customerRecipientClassification: dynamic?.customer.classification,
+      partnerRecipientClassification: dynamic?.partner.classification,
     };
   return result;
 }
@@ -200,6 +256,51 @@ export class FinancialPolicyService {
 
   gstConfig(): GstConfig {
     return fixedGstConfigFromEnvironment();
+  }
+
+  async gstConfigForTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    partnerProfile: PartnerTaxProfileSource | null | undefined,
+  ): Promise<GstConfig> {
+    const config = this.gstConfig();
+    if (!config.enabled || !config.supplierTaxProfileVersion) return config;
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { preferences: true },
+    });
+    const preferences =
+      user?.preferences &&
+      typeof user.preferences === "object" &&
+      !Array.isArray(user.preferences)
+        ? (user.preferences as Record<string, unknown>)
+        : {};
+    const customerBillingStateCode =
+      typeof preferences.billingStateCode === "string"
+        ? preferences.billingStateCode
+        : undefined;
+    if (config.supplierTaxProfileVersion === DYNAMIC_GST_CONFIG_VERSION) {
+      if (!customerBillingStateCode)
+        throw new BadRequestException({
+          code: "CUSTOMER_BILLING_STATE_REQUIRED",
+          message:
+            "Customer billing state is required for GST-enabled checkout",
+        });
+      if (!partnerProfile?.state)
+        throw new BadRequestException({
+          code: "PARTNER_TAX_PROFILE_INCOMPLETE",
+          message: "Partner billing state is required for GST-enabled checkout",
+        });
+    }
+    return {
+      ...config,
+      customerBillingStateCode,
+      partnerBillingStateCode: partnerProfile?.state ?? undefined,
+      partnerGstin: partnerProfile?.gstNumber ?? undefined,
+      partnerGstinVerified:
+        (partnerProfile?.kycStatus ?? partnerProfile?.onboardingStatus) ===
+        "APPROVED",
+    };
   }
 
   async resolveForVenue(

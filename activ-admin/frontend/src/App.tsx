@@ -6,6 +6,7 @@ import {
   Calendar,
   CreditCard,
   History,
+  Landmark,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -34,6 +35,7 @@ import AuditLogsScreen from './screens/AuditLogsScreen';
 import NotificationsScreen from './screens/NotificationsScreen';
 import WebsiteAdminScreen from './screens/WebsiteAdminScreen';
 import PlatformFeesScreen from './screens/PlatformFeesScreen';
+import FinanceScreen from './screens/FinanceScreen';
 import './App.css';
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -110,6 +112,9 @@ const Sidebar = () => {
         <NavLink to="/payments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <CreditCard size={20} /> Payments
         </NavLink>
+        <NavLink to="/finance" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Landmark size={20} /> Finance
+        </NavLink>
         <NavLink to="/platform-fees" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Percent size={20} /> Platform Fees
         </NavLink>
@@ -174,6 +179,7 @@ function App() {
           <Route path="/bookings" element={<ProtectedRoute><Layout><BookingsScreen /></Layout></ProtectedRoute>} />
           <Route path="/venues" element={<ProtectedRoute><Layout><VenuesScreen /></Layout></ProtectedRoute>} />
           <Route path="/payments" element={<ProtectedRoute><Layout><PaymentsScreen /></Layout></ProtectedRoute>} />
+          <Route path="/finance" element={<ProtectedRoute><Layout><FinanceScreen /></Layout></ProtectedRoute>} />
           <Route path="/platform-fees" element={<ProtectedRoute><Layout><PlatformFeesScreen /></Layout></ProtectedRoute>} />
           <Route path="/ratings" element={<ProtectedRoute><Layout><RatingsScreen /></Layout></ProtectedRoute>} />
           <Route path="/support" element={<ProtectedRoute><Layout><SupportScreen /></Layout></ProtectedRoute>} />
