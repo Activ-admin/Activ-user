@@ -411,6 +411,9 @@ export class BookingService {
             facilityId: slot.facilityId,
             startsAt: slot.startsAt,
             endsAt: slot.endsAt,
+            // Preserve the venue partner's configured player capacity for the
+            // client-side participant selector, alongside remaining inventory.
+            capacity: slot.capacity,
             availableQuantity,
             pricePaise: slot.pricePaise.toString(),
             currency: "INR",
