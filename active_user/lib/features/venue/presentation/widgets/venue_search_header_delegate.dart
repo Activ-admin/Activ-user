@@ -58,21 +58,18 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
               right: 0,
               height: expandedHeight,
               child: IgnorePointer(
-                child: Opacity(
-                  opacity: 1 - collapsePercent,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: const Alignment(0, -1.05),
-                        radius: 1.35,
-                        colors: [
-                          AppColors.primary.withValues(alpha: 0.22),
-                          AppColors.primary.withValues(alpha: 0.15),
-                          AppColors.primary.withValues(alpha: 0.06),
-                          Colors.transparent,
-                        ],
-                        stops: const [0, 0.35, 0.68, 1],
-                      ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -1.79),
+                      radius: 0.99,
+                      colors: [
+                        AppColors.primary.withValues(alpha: 0.48),
+                        AppColors.primary.withValues(alpha: 0.34),
+                        AppColors.primary.withValues(alpha: 0.12),
+                        Colors.transparent,
+                      ],
+                      stops: const [0, 0.40, 0.70, 1],
                     ),
                   ),
                 ),

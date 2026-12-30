@@ -74,7 +74,7 @@ class BookSlotController extends Notifier<BookSlotState> {
               matchesSelectedTime &&
               _matchesActivity(item) &&
               item['bookingConfig'] is Map<String, dynamic> &&
-              _isBookable(item))) {
+              (starts == null || starts.isAfter(DateTime.now().toUtc())))) {
         slot = item;
         break;
       }
@@ -889,9 +889,14 @@ class BookSlotController extends Notifier<BookSlotState> {
         : const <String, dynamic>{};
     final nestedConfig = normalized['bookingConfig'] ??
         normalized['bookingConfiguration'] ??
+        normalized['slotConfig'] ??
+        normalized['pricingConfig'] ??
+        normalized['bookingSettings'] ??
         normalized['config'] ??
         facility['bookingConfig'] ??
         facility['bookingConfiguration'] ??
+        facility['slotConfig'] ??
+        facility['pricingConfig'] ??
         (normalized['service'] is Map
             ? (normalized['service'] as Map)['bookingConfig']
             : null);
@@ -982,15 +987,26 @@ class BookSlotController extends Notifier<BookSlotState> {
         1;
     config['maxParticipants'] ??= config['maxPlayers'] ??
         config['playerLimit'] ??
+        config['maxUsersPerSlot'] ??
+        config['maxUsersAllowedPerSlot'] ??
+        config['maxUsers'] ??
         normalized['maxParticipants'] ??
         normalized['maxPlayers'] ??
         normalized['playerLimit'] ??
+        normalized['maxUsersPerSlot'] ??
+        normalized['maxUsersAllowedPerSlot'] ??
+        normalized['maxUsers'] ??
         normalized['playerCapacity'] ??
         participantConfig['maxParticipants'] ??
         participantConfig['maxPlayers'] ??
+        participantConfig['maxUsersPerSlot'] ??
+        participantConfig['maxUsers'] ??
         normalized['capacity'] ??
         facility['maxParticipants'] ??
         facility['maxPlayers'] ??
+        facility['maxUsersPerSlot'] ??
+        facility['maxUsersAllowedPerSlot'] ??
+        facility['maxUsers'] ??
         facility['capacity'];
     config['maxParticipantsPerResource'] ??=
         normalized['maxParticipantsPerResource'] ??
