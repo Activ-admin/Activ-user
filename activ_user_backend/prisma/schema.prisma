@@ -1302,6 +1302,10 @@ model SettlementBatch {
   provider           String
   status             String   @default("READY")
   amountPaise        BigInt   @map("amount_paise")
+  grossEntitlementPaise BigInt? @map("gross_entitlement_paise")
+  tdsRateBps         Int?     @map("tds_rate_bps")
+  tdsPaise           BigInt?  @map("tds_paise")
+  netPayoutPaise     BigInt?  @map("net_payout_paise")
   eligibilityAt      DateTime @map("eligibility_at")
   holdReason         String?  @map("hold_reason")
   finalizationCutoffAt DateTime? @map("finalization_cutoff_at")

@@ -201,6 +201,7 @@ export type FinancialLedgerReport = {
   platformFundedDiscounts: string;
   gatewayExpenses: string;
   payoutExpenses: string;
+  tdsWithheld: string;
   pendingStatutoryGstReconciliation: string;
   reconciliation: {
     residualPaise: string;
@@ -212,7 +213,7 @@ export type FinancialLedgerReport = {
 };
 
 export type FinancialOperations = {
-  settlements: Array<{ status: string; provider: string; mode: string; count: string; amountPaise: string }>;
+  settlements: Array<{ status: string; provider: string; mode: string; count: string; amountPaise: string; grossEntitlementPaise: string; tdsRateBps: number | null; tdsPaise: string; netPayoutPaise: string }>;
   payouts: Array<{ status: string; provider: string; mode: string; count: string }>;
   settlementMetrics: {
     heldCount: number; heldAmountPaise: string;

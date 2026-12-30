@@ -207,3 +207,83 @@ export function fixedGstConfigFromEnvironment(): GstConfig {
     recipientTaxClassification: dynamic ? "UNRESOLVED" : recipient === "B2B" || recipient === "B2C" ? recipient : "UNRESOLVED",
   };
 }
+
+/**
+ * Validates the effective process configuration before the application starts.
+ * Normal ACTIV runtimes must use the approved dynamic supplier profile. Only
+ * explicit isolated test runtimes may disable GST.
+ */
+export function validateGstRuntimeConfig(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const nodeEnv = String(config.NODE_ENV ?? "").trim().toLowerCase();
+  const appEnv = String(config.APP_ENV ?? "").trim().toLowerCase();
+  const isolatedTest = nodeEnv === "test" || appEnv === "test";
+  const enabled = config.FINANCIAL_GST_ENABLED;
+
+  if (isolatedTest && enabled !== "true") return config;
+  if (enabled !== "true")
+    throw new Error(
+      "FINANCIAL_GST_ENABLED=true is required for the normal ACTIV runtime",
+    );
+
+  const profileVersion = String(
+    config.GST_SUPPLIER_TAX_PROFILE_VERSION ?? "",
+  ).trim();
+  if (isolatedTest && !profileVersion) {
+    const jurisdiction = String(config.GST_TAX_JURISDICTION ?? "").trim();
+    if (["INTRA_STATE", "INTER_STATE", "UTGST"].includes(jurisdiction))
+      return config;
+  }
+  if (profileVersion !== DYNAMIC_GST_CONFIG_VERSION)
+    throw new Error(
+      `GST_SUPPLIER_TAX_PROFILE_VERSION=${DYNAMIC_GST_CONFIG_VERSION} is required for the normal ACTIV runtime`,
+    );
+
+  const profile = ACTIV_SUPPLIER_TAX_PROFILES[profileVersion];
+  const requiredProfileFields = [
+    "profileVersion",
+    "legalName",
+    "tradeName",
+    "gstin",
+    "stateCode",
+    "stateName",
+    "registrationType",
+    "registrationEffectiveFrom",
+    "approvalStatus",
+  ] as const;
+  if (
+    !profile ||
+    profile.approvalStatus !== "APPROVED" ||
+    profile.registrationType !== "REGULAR" ||
+    requiredProfileFields.some((field) => !String(profile[field]).trim()) ||
+    !profile.address ||
+    Object.values(profile.address).some((value) => !String(value).trim()) ||
+    !gstinIsStructurallyValid(profile.gstin) ||
+    profile.gstin.slice(0, 2) !== profile.stateCode
+  )
+    throw new Error(
+      `Approved supplier GST profile ${DYNAMIC_GST_CONFIG_VERSION} is invalid`,
+    );
+
+  const conflictingFixedSetting = [
+    "GST_TAX_JURISDICTION",
+    "GST_RECIPIENT_CLASSIFICATION",
+  ].find((key) => String(config[key] ?? "").trim());
+  if (conflictingFixedSetting)
+    throw new Error(
+      `${conflictingFixedSetting} must be unset when dynamic GST profile ${DYNAMIC_GST_CONFIG_VERSION} is active`,
+    );
+
+  if (nodeEnv !== "test")
+    console.info(
+      JSON.stringify({
+        type: "gst_runtime_config",
+        enabled: true,
+        profileVersion,
+        rateBps: FIXED_GST_RATE_BPS,
+        jurisdictionResolution: "dynamic-by-state",
+      }),
+    );
+  return config;
+}

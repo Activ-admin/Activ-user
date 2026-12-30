@@ -25,6 +25,10 @@ import {
 import { PrismaService } from "../database/prisma.service";
 import { timePerfStage, timeSyncPerfStage } from "../common/perf-timing";
 import { RazorpayXService } from "./razorpayx.service";
+import {
+  assertExternalFinancialOperationEnabled,
+  EXTERNAL_FINANCIAL_OPERATIONS_ENABLED,
+} from "../common/external-financial-operations";
 
 type Quote = {
   subtotal: number;
@@ -112,6 +116,17 @@ export class PaymentsService {
       timeSyncPerfStage("payment.validation", () => {
         if (!idempotencyKey)
           throw new BadRequestException("Idempotency-Key is required");
+        if (process.env.DEMO_PAYMENT !== "true")
+          try {
+            assertExternalFinancialOperationEnabled(
+              this.config.get<string>(EXTERNAL_FINANCIAL_OPERATIONS_ENABLED),
+              "Razorpay order creation",
+            );
+          } catch (error) {
+            throw new ServiceUnavailableException(
+              error instanceof Error ? error.message : "External payment operations are disabled",
+            );
+          }
         if (!this.razorpay && process.env.DEMO_PAYMENT !== "true")
           throw new ServiceUnavailableException(
             "Payment gateway is not configured",
@@ -1476,6 +1491,11 @@ export class PaymentsService {
   }
 
   async processPendingRefunds(): Promise<void> {
+    if (
+      process.env.DEMO_PAYMENT !== "true" &&
+      this.config.get<string>(EXTERNAL_FINANCIAL_OPERATIONS_ENABLED) !== "true"
+    )
+      return;
     for (let index = 0; index < 20; index += 1) {
       const refund = await this.prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1785,6 +1805,10 @@ export class PaymentsService {
     bookingId: string,
     amountPaise: bigint,
   ): Promise<{ id: string; status: "pending" | "processed" }> {
+    assertExternalFinancialOperationEnabled(
+      this.config.get<string>(EXTERNAL_FINANCIAL_OPERATIONS_ENABLED),
+      "Razorpay refund creation",
+    );
     const credentials = Buffer.from(
       `${this.razorpayKeyId}:${this.razorpayKeySecret}`,
     ).toString("base64");

@@ -4,8 +4,29 @@ import { createHash, createHmac } from "node:crypto";
 
 const serviceWith = (prisma: any) =>
   new PaymentsService(prisma, {
-    get: jest.fn((_key: string, fallback?: unknown) => fallback),
+    get: jest.fn((key: string, fallback?: unknown) => key === "EXTERNAL_FINANCIAL_OPERATIONS_ENABLED" ? "true" : fallback),
   } as any);
+
+describe("external financial operation guard", () => {
+  it("blocks Razorpay order creation before touching the database", async () => {
+    const prisma = { $transaction: jest.fn() };
+    const service = new PaymentsService(prisma as never, {
+      get: jest.fn((key: string) => key === "EXTERNAL_FINANCIAL_OPERATIONS_ENABLED" ? "false" : undefined),
+    } as any);
+    await expect(service.createOrder("user", "attempt", "idempotency"))
+      .rejects.toThrow("EXTERNAL_FINANCIAL_OPERATIONS_ENABLED=false");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not claim refunds when external operations are disabled", async () => {
+    const prisma = { $transaction: jest.fn() };
+    const service = new PaymentsService(prisma as never, {
+      get: jest.fn((key: string) => key === "EXTERNAL_FINANCIAL_OPERATIONS_ENABLED" ? "false" : undefined),
+    } as any);
+    await service.processPendingRefunds();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
 
 const razorpayXServiceWith = (prisma: any, adapter: any, secret = "secret") =>
   new PaymentsService(
@@ -16,6 +37,8 @@ const razorpayXServiceWith = (prisma: any, adapter: any, secret = "secret") =>
           ? secret
           : key === "RAZORPAYX_MODE"
             ? "TEST"
+            : key === "EXTERNAL_FINANCIAL_OPERATIONS_ENABLED"
+              ? "true"
             : fallback,
       ),
     } as any,
@@ -55,6 +78,8 @@ describe("PaymentsService Razorpay refund reconciliation", () => {
           ? "test-key"
           : key === "RAZORPAY_KEY_SECRET"
             ? "test-secret"
+            : key === "EXTERNAL_FINANCIAL_OPERATIONS_ENABLED"
+              ? "true"
             : undefined,
       ),
     } as any,

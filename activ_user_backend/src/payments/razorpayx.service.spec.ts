@@ -1,6 +1,7 @@
 import { razorpayXTransition, RazorpayXService } from "./razorpayx.service";
 
 function serviceWith(config: Record<string, string> = {}) {
+  config = { EXTERNAL_FINANCIAL_OPERATIONS_ENABLED: "true", ...config };
   const prisma = {
     $queryRaw: jest.fn(),
     $executeRaw: jest.fn(),
@@ -23,6 +24,21 @@ describe("RazorpayX mode isolation", () => {
     expect(serviceWith({ RAZORPAYX_MODE: mode }).service.provider()).toBe(
       provider,
     );
+  });
+});
+
+describe("external financial operation guard", () => {
+  it("blocks every RazorpayX mutation before making a provider request", async () => {
+    const fetchMock = jest.spyOn(global, "fetch");
+    const { service } = serviceWith({
+      RAZORPAYX_KEY_ID: "key",
+      RAZORPAYX_KEY_SECRET: "secret",
+      EXTERNAL_FINANCIAL_OPERATIONS_ENABLED: "false",
+    });
+    await expect((service as any).request("/payouts", { method: "POST", body: {} }))
+      .rejects.toThrow("EXTERNAL_FINANCIAL_OPERATIONS_ENABLED=false");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
   });
 });
 

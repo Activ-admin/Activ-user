@@ -307,6 +307,7 @@ describe("payout race and restart safeguards", () => {
     const { service, tx } = payoutTransaction([
       [batch],
       [],
+      [],
       [batch],
       [],
       [{ exists: true }],
@@ -325,6 +326,7 @@ describe("payout race and restart safeguards", () => {
     const { service, tx } = payoutTransaction(
       [
         [batch],
+        [],
         [],
         [batch],
         [],
@@ -345,6 +347,26 @@ describe("payout race and restart safeguards", () => {
     expect(sqlText(tx.$executeRaw)).not.toContain(
       "INSERT INTO payout_attempts",
     );
+  });
+
+  it("revalidates GST evidence before creating a payout attempt", async () => {
+    const { service, tx } = payoutTransaction([
+      [batch],
+      [{ booking_id: "00000000-0000-4000-8000-000000000004" }],
+      [{
+        booking_id: "00000000-0000-4000-8000-000000000004",
+        capture_at: new Date("2026-12-20T00:00:00.000Z"),
+        financial_snapshot: { schemaVersion: 2, tax: 0 },
+      }],
+      [],
+    ]);
+
+    await service.executePayouts();
+
+    expect(
+      tx.$executeRaw.mock.calls.flatMap((call: unknown[]) => call.slice(1)),
+    ).toContain("GST_SNAPSHOT_REQUIRES_REVIEW");
+    expect(sqlText(tx.$executeRaw)).not.toContain("INSERT INTO payout_attempts");
   });
 
   it("resumes a persistent CREATED fake attempt after a worker crash", async () => {

@@ -5,8 +5,12 @@ import { PaymentsService } from "../payments/payments.service";
 import { RazorpayXService } from "../payments/razorpayx.service";
 import { FinancialWorkerService } from "./financial-worker.service";
 import { validateRazorpayXCredentialMode } from "../payments/razorpayx-config";
+import { validateExternalFinancialOperationsConfig } from "../common/external-financial-operations";
+import { validateGstRuntimeConfig } from "../booking/gst";
 
 export function validateWorkerConfig(config: Record<string, unknown>) {
+  validateExternalFinancialOperationsConfig(config);
+  validateGstRuntimeConfig(config);
   if (config.FINANCIAL_WORKER_ENABLED !== "true")
     throw new Error(
       "FINANCIAL_WORKER_ENABLED=true is required for the worker process",

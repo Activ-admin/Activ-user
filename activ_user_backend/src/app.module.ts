@@ -24,6 +24,8 @@ import { WebsiteModule } from "./website/website.module";
 import { ScheduleModule } from "@nestjs/schedule";
 import { validateRazorpayXCredentialMode } from "./payments/razorpayx-config";
 import { partnerPolicyScopeApproved } from "./booking/financial-policy-config";
+import { validateExternalFinancialOperationsConfig } from "./common/external-financial-operations";
+import { validateGstRuntimeConfig } from "./booking/gst";
 
 @Module({
   imports: [
@@ -32,6 +34,8 @@ import { partnerPolicyScopeApproved } from "./booking/financial-policy-config";
       cache: true,
       ignoreEnvFile: process.env.NODE_ENV === "production",
       validate: (config) => {
+        validateExternalFinancialOperationsConfig(config);
+        validateGstRuntimeConfig(config);
         partnerPolicyScopeApproved(
           config.FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED,
         );

@@ -23,6 +23,10 @@ services:
         sync: false
       - key: FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED
         value: "false"
+      - key: FINANCIAL_GST_ENABLED
+        value: "true"
+      - key: GST_SUPPLIER_TAX_PROFILE_VERSION
+        value: activ-gst-v1
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
@@ -93,6 +97,10 @@ services:
         value: NEFT
       - key: FINANCIAL_WORKER_ENABLED
         value: "true"
+      - key: FINANCIAL_GST_ENABLED
+        value: "true"
+      - key: GST_SUPPLIER_TAX_PROFILE_VERSION
+        value: activ-gst-v1
       - key: FINANCIAL_WORKER_CONCURRENCY
         value: "5"
       - key: FINANCIAL_TIMEZONE

@@ -52,9 +52,18 @@ export class AdminFinanceService {
           (SELECT count(*) FROM financial_journal_entries WHERE payout_eligible = false
             AND event_type = 'PAYMENT_CAPTURED') ineligible_entries`,
       this.prisma.$queryRaw<
-        Array<{ status: string; provider: string; count: bigint; amount_paise: bigint }>
+        Array<{
+          status: string; provider: string; count: bigint; amount_paise: bigint;
+          gross_entitlement_paise: bigint; tds_rate_bps: number | null;
+          tds_paise: bigint; net_payout_paise: bigint;
+        }>
       >`
-        SELECT status, provider, count(*) count, COALESCE(sum(amount_paise), 0)::bigint amount_paise
+        SELECT status, provider, count(*) count,
+          COALESCE(sum(amount_paise), 0)::bigint amount_paise,
+          COALESCE(sum(gross_entitlement_paise), 0)::bigint gross_entitlement_paise,
+          max(tds_rate_bps)::int tds_rate_bps,
+          COALESCE(sum(tds_paise), 0)::bigint tds_paise,
+          COALESCE(sum(net_payout_paise), 0)::bigint net_payout_paise
         FROM settlement_batches GROUP BY status, provider ORDER BY status, provider`,
       this.prisma.$queryRaw<Array<{ status: string; provider: string; count: bigint }>>`
         WITH latest_attempt AS (
@@ -116,6 +125,10 @@ export class AdminFinanceService {
         mode: row.provider.endsWith('_TEST') ? 'TEST' : row.provider.endsWith('_LIVE') ? 'LIVE' : 'UNKNOWN',
         count: row.count.toString(),
         amountPaise: row.amount_paise.toString(),
+        grossEntitlementPaise: row.gross_entitlement_paise.toString(),
+        tdsRateBps: row.tds_rate_bps,
+        tdsPaise: row.tds_paise.toString(),
+        netPayoutPaise: row.net_payout_paise.toString(),
       })),
       payouts: payouts.map((row) => ({
         status: row.status,

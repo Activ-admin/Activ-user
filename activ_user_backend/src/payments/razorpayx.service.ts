@@ -5,6 +5,16 @@ import { randomUUID } from "node:crypto";
 import { PrismaService } from "../database/prisma.service";
 import { decryptBankAccountNumber } from "../common/bank-data-crypto";
 import { unknownPayoutEvidenceFingerprint } from "./unknown-payout-evidence";
+import {
+  assertExternalFinancialOperationEnabled,
+  EXTERNAL_FINANCIAL_OPERATIONS_ENABLED,
+} from "../common/external-financial-operations";
+import {
+  assessSettlementGstSnapshot,
+  GST_SETTLEMENT_REVIEW_CATEGORY,
+  GST_SETTLEMENT_REVIEW_REASON,
+  settlementGstCompatibilityCutoff,
+} from "../financial-worker/gst-settlement-safety";
 
 type Mode = "TEST" | "LIVE";
 export type Payout = {
@@ -536,6 +546,45 @@ export class RazorpayXService {
         SELECT booking.id FROM bookings booking
         JOIN settlement_allocations allocation ON allocation.booking_id = booking.id
         WHERE allocation.batch_id = ${batch.id}::uuid FOR UPDATE OF booking`;
+      const gstEvidence = await tx.$queryRaw<
+        Array<{ booking_id: string; capture_at: Date | null; financial_snapshot: unknown }>
+      >`
+        SELECT allocation.booking_id, journal.capture_at, booking.financial_snapshot
+        FROM settlement_allocations allocation
+        JOIN financial_journal_entries journal ON journal.id = allocation.journal_entry_id
+        JOIN bookings booking ON booking.id = allocation.booking_id
+        WHERE allocation.batch_id = ${batch.id}::uuid
+        ORDER BY allocation.booking_id
+      `;
+      for (const evidence of gstEvidence) {
+        const safety = assessSettlementGstSnapshot(evidence.financial_snapshot, {
+          capturedAt: evidence.capture_at,
+          historicalCompatibilityCutoffAt: settlementGstCompatibilityCutoff(
+            this.config.get<string>("GST_HISTORICAL_COMPATIBILITY_CUTOFF_AT"),
+          ),
+        });
+        if (!safety.eligible) {
+          await tx.$executeRaw`
+            INSERT INTO financial_exceptions
+              (id, exception_key, category, severity, entity_type, entity_id, details)
+            VALUES (
+              ${randomUUID()}::uuid, ${`gst-settlement:${evidence.booking_id}`},
+              ${GST_SETTLEMENT_REVIEW_CATEGORY}, 'CRITICAL', 'booking', ${evidence.booking_id},
+              ${JSON.stringify({
+                reason: safety.reason ?? GST_SETTLEMENT_REVIEW_REASON,
+                code: safety.code,
+                bookingId: evidence.booking_id,
+              })}::jsonb
+            )
+            ON CONFLICT (exception_key) DO UPDATE SET
+              status = 'OPEN', resolved_at = NULL, details = EXCLUDED.details
+          `;
+          await tx.$executeRaw`UPDATE settlement_batches SET status = 'HELD',
+            hold_reason = ${GST_SETTLEMENT_REVIEW_REASON}, updated_at = now()
+            WHERE id = ${batch.id}::uuid AND status = 'READY'`;
+          return null;
+        }
+      }
       const refunds = await tx.$queryRaw<Array<{ exists: boolean }>>`
         SELECT EXISTS(SELECT 1 FROM refunds refund
           JOIN settlement_allocations allocation ON allocation.booking_id = refund.booking_id
@@ -619,6 +668,9 @@ export class RazorpayXService {
       Array<{
         batch_id: string;
         amount_paise: bigint;
+        gross_entitlement_paise: bigint | null;
+        tds_paise: bigint | null;
+        net_payout_paise: bigint | null;
         currency: string;
         bank_account_id: string;
         bank_account_version: number;
@@ -729,12 +781,16 @@ export class RazorpayXService {
         id: string;
         batch_id: string;
         amount_paise: bigint;
+        gross_entitlement_paise: bigint | null;
+        tds_paise: bigint | null;
+        net_payout_paise: bigint | null;
         currency: string;
         partner_id: string;
         fund_account_id: string;
       }>
     >`
       SELECT attempt.id, attempt.batch_id, batch.amount_paise, batch.currency,
+        batch.gross_entitlement_paise, batch.tds_paise, batch.net_payout_paise,
         batch.partner_id, beneficiary.fund_account_id fund_account_id
       FROM payout_attempts attempt JOIN settlement_batches batch ON batch.id = attempt.batch_id
       JOIN razorpayx_beneficiaries beneficiary ON beneficiary.bank_account_id = batch.bank_account_id
@@ -838,6 +894,9 @@ export class RazorpayXService {
       id: string;
       batch_id: string;
       amount_paise: bigint;
+      gross_entitlement_paise: bigint | null;
+      tds_paise: bigint | null;
+      net_payout_paise: bigint | null;
       currency: string;
       partner_id: string;
     },
@@ -849,6 +908,7 @@ export class RazorpayXService {
       SELECT id, booking_id, venue_id, amount_paise FROM settlement_allocations
       WHERE batch_id = ${attempt.batch_id}::uuid ORDER BY created_at, id`;
     if (!allocation[0]) throw new Error("Payout batch has no allocation");
+    let tdsRemaining = attempt.tds_paise ?? 0n;
     for (const item of allocation) {
       const source = `${reversed ? "payout-reversed" : "payout-completed"}:${attempt.id}:${item.id}`;
       const existing = await tx.$queryRaw<Array<{ exists: boolean }>>`
@@ -870,17 +930,26 @@ export class RazorpayXService {
         VALUES (${entryId}::uuid, ${source}, ${reversed ? "PAYOUT_REVERSED" : "PAYOUT_COMPLETED"},
           ${item.booking_id}::uuid, ${item.venue_id}::uuid,
           ${attempt.partner_id}::uuid, ${attempt.currency}, now(), 'NONE', 'NOT_APPLICABLE', false)`;
-      const debitAccount =
-        reversed && completed[0]?.exists
-          ? "COMPLETED_PAYOUT"
-          : "SETTLEMENT_ALLOCATION";
-      await this.insertPostings(tx, entryId, attempt.currency, [
-        { account: debitAccount, amount: item.amount_paise },
-        {
-          account: reversed ? "REVERSAL" : "COMPLETED_PAYOUT",
-          amount: -item.amount_paise,
-        },
-      ]);
+      const itemTds = tdsRemaining > item.amount_paise ? item.amount_paise : tdsRemaining;
+      tdsRemaining -= itemTds;
+      const itemNet = item.amount_paise - itemTds;
+      const postings = reversed && completed[0]?.exists
+        ? [
+            { account: "COMPLETED_PAYOUT", amount: itemNet },
+            ...(itemTds > 0n ? [{ account: "TDS_WITHHOLDING_LIABILITY", amount: itemTds }] : []),
+            { account: "REVERSAL", amount: -item.amount_paise },
+          ]
+        : reversed
+          ? [
+              { account: "SETTLEMENT_ALLOCATION", amount: item.amount_paise },
+              { account: "REVERSAL", amount: -item.amount_paise },
+            ]
+          : [
+              { account: "SETTLEMENT_ALLOCATION", amount: item.amount_paise },
+              ...(itemTds > 0n ? [{ account: "TDS_WITHHOLDING_LIABILITY", amount: -itemTds }] : []),
+              { account: "COMPLETED_PAYOUT", amount: -itemNet },
+            ];
+      await this.insertPostings(tx, entryId, attempt.currency, postings);
     }
   }
 
@@ -899,10 +968,11 @@ export class RazorpayXService {
         amount_paise: bigint;
         partner_id: string;
         currency: string;
+        tds_paise: bigint | null;
       }>
     >`
       SELECT allocation.id, allocation.booking_id, allocation.venue_id,
-        allocation.amount_paise, batch.partner_id, batch.currency
+        allocation.amount_paise, batch.partner_id, batch.currency, batch.tds_paise
       FROM settlement_allocations allocation
       JOIN settlement_batches batch ON batch.id = allocation.batch_id
       WHERE allocation.batch_id = ${batchId}::uuid AND allocation.recovered_at IS NULL
@@ -915,6 +985,7 @@ export class RazorpayXService {
         WHERE source_event_key = ${`payout-completed:${attemptId}`}
            OR source_event_key LIKE ${`payout-completed:${attemptId}:%`}) exists`
       )[0]?.exists;
+    let tdsRemaining = allocations[0]?.tds_paise ?? 0n;
     for (const allocation of allocations) {
       const entryId = randomUUID();
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
@@ -926,14 +997,25 @@ export class RazorpayXService {
           ${allocation.venue_id}::uuid, ${allocation.partner_id}::uuid,
           ${allocation.currency}, now(), 'NONE', 'NOT_APPLICABLE', false)
         ON CONFLICT (source_event_key) DO NOTHING RETURNING id`;
-      if (inserted[0])
-        await this.insertPostings(tx, entryId, allocation.currency, [
-          {
-            account: completed ? "COMPLETED_PAYOUT" : "SETTLEMENT_ALLOCATION",
-            amount: allocation.amount_paise,
-          },
-          { account: "PARTNER_ENTITLEMENT", amount: -allocation.amount_paise },
-        ]);
+      if (inserted[0]) {
+        const itemTds = completed && reversed
+          ? (tdsRemaining > allocation.amount_paise ? allocation.amount_paise : tdsRemaining)
+          : 0n;
+        tdsRemaining -= itemTds;
+        await this.insertPostings(tx, entryId, allocation.currency, completed && reversed
+          ? [
+              { account: "COMPLETED_PAYOUT", amount: allocation.amount_paise - itemTds },
+              ...(itemTds > 0n ? [{ account: "TDS_WITHHOLDING_LIABILITY", amount: itemTds }] : []),
+              { account: "PARTNER_ENTITLEMENT", amount: -allocation.amount_paise },
+            ]
+          : [
+              {
+                account: completed ? "COMPLETED_PAYOUT" : "SETTLEMENT_ALLOCATION",
+                amount: allocation.amount_paise,
+              },
+              { account: "PARTNER_ENTITLEMENT", amount: -allocation.amount_paise },
+            ]);
+      }
       await tx.$executeRaw`UPDATE settlement_allocations SET recovered_at = now(),
         recovery_reason = ${reason}, recovered_by_attempt_id = ${attemptId}::uuid
         WHERE id = ${allocation.id}::uuid AND recovered_at IS NULL`;
@@ -969,13 +1051,19 @@ export class RazorpayXService {
     path: string,
     options: { method?: string; body?: unknown; idempotencyKey?: string } = {},
   ): Promise<T> {
+    const method = (options.method ?? "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD")
+      assertExternalFinancialOperationEnabled(
+        this.config.get<string>(EXTERNAL_FINANCIAL_OPERATIONS_ENABLED),
+        `RazorpayX ${method} ${path}`,
+      );
     const key = this.config.get<string>("RAZORPAYX_KEY_ID");
     const secret = this.config.get<string>("RAZORPAYX_KEY_SECRET");
     if (!key || !secret) throw new Error("RazorpayX credentials are required");
     let response: Response;
     try {
       response = await fetch(`https://api.razorpay.com/v1${path}`, {
-        method: options.method ?? "GET",
+        method,
         headers: {
           Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`,
           "Content-Type": "application/json",

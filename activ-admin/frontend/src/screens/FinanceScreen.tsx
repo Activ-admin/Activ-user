@@ -47,6 +47,7 @@ const metricGroups: Array<{ title: string; metrics: Metric[] }> = [
     metrics: [
       { label: 'Payment gateway expenses', key: 'gatewayExpenses', help: 'Unavailable when no verified ledger postings exist.' },
       { label: 'Payout expenses', key: 'payoutExpenses', help: 'Unavailable when no verified ledger postings exist.' },
+      { label: 'TDS withholding liability', key: 'tdsWithheld', tone: 'orange', help: 'Withholding liability; not platform revenue or commission.' },
     ],
   },
 ];
@@ -206,6 +207,23 @@ export default function FinanceScreen() {
               </div>
             )}
           </section>
+          {!operationsUnavailable && operations && operations.settlements.length > 0 && (
+            <section className="finance-section">
+              <h2>Consolidated settlement details</h2>
+              <div className="finance-metric-grid">
+                {operations.settlements.map((settlement) => (
+                  <div className="glass-card finance-metric" key={`${settlement.status}-${settlement.provider}`}>
+                    <span>{settlement.status} · {settlement.provider}</span>
+                    <small>Gross partner entitlement</small>
+                    <strong>{formatPaise(settlement.grossEntitlementPaise)}</strong>
+                    <small>TDS {settlement.tdsRateBps == null ? 'not recorded' : `${settlement.tdsRateBps / 100}%`} · {settlement.tdsRateBps == null ? '—' : formatPaise(settlement.tdsPaise)}</small>
+                    <small>Final net payout · {formatPaise(settlement.netPayoutPaise)}</small>
+                    <small>Settlement amount / transferred basis · {formatPaise(settlement.amountPaise)}</small>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <section className="finance-section">
             <h2>Reconciliation breakdown</h2>
             <div className="finance-metric-grid">

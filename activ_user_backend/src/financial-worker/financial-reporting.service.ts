@@ -17,6 +17,7 @@ type LedgerTotals = {
   platform_funded_discounts: bigint;
   gateway_expenses: bigint;
   payout_expenses: bigint;
+  tds_withheld: bigint;
 };
 
 type ReconciliationTotals = {
@@ -63,6 +64,7 @@ export class FinancialReportingService {
         COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'PLATFORM_DISCOUNT_FUNDING'), 0)::bigint platform_funded_discounts,
         COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'GATEWAY_EXPENSE'), 0)::bigint gateway_expenses,
         COALESCE(sum(p.amount_paise) FILTER (WHERE p.account = 'PAYOUT_EXPENSE'), 0)::bigint payout_expenses
+        ,COALESCE(-sum(p.amount_paise) FILTER (WHERE p.account = 'TDS_WITHHOLDING_LIABILITY'), 0)::bigint tds_withheld
       FROM financial_journal_entries j
       JOIN financial_postings p ON p.journal_entry_id = j.id
     `);
@@ -157,6 +159,7 @@ export class FinancialReportingService {
       platformFundedDiscounts: paise(row.platform_funded_discounts ?? 0n),
       gatewayExpenses: paise(row.gateway_expenses ?? 0n),
       payoutExpenses: paise(row.payout_expenses ?? 0n),
+      tdsWithheld: paise(row.tds_withheld ?? 0n),
       pendingStatutoryGstReconciliation: paise(pending[0]?.pending ?? 0n),
       reconciliation: {
         residualPaise: paise(reconciliationResidual),

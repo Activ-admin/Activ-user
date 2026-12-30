@@ -19,6 +19,13 @@ import {
   settlementEligibilityAt,
 } from "./financial-time";
 import { verifyFinancialJournal } from "./financial-event-recovery";
+import { calculateNetPayoutPaise, calculateTdsPaise, TDS_RATE_BPS } from "./tds";
+import {
+  assessSettlementGstSnapshot,
+  GST_SETTLEMENT_REVIEW_CATEGORY,
+  GST_SETTLEMENT_REVIEW_REASON,
+  settlementGstCompatibilityCutoff,
+} from "./gst-settlement-safety";
 
 type Job = {
   job_key: string;
@@ -844,14 +851,17 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         bank_account_id: string;
         bank_account_version: number;
         payout_limit_paise: bigint | null;
+        financial_snapshot: unknown;
       }>
     >`
       SELECT j.id entry_id, j.booking_id, j.venue_id, j.partner_id, j.currency,
         j.capture_at, venue.financial_cutoff_minutes cutoff_minutes,
         -p.amount_paise amount_paise, bank.id bank_account_id,
         bank.version bank_account_version, partner.payout_limit_paise
+        , b.financial_snapshot
       FROM financial_journal_entries j
       JOIN financial_postings p ON p.journal_entry_id = j.id AND p.account = 'PARTNER_ENTITLEMENT'
+      JOIN bookings b ON b.id = j.booking_id
       JOIN payments pay ON pay.id = j.payment_id AND pay.gateway_settled_at IS NOT NULL
       JOIN venues venue ON venue.id = j.venue_id
       JOIN partners partner ON partner.id = j.partner_id AND partner.status = 'ACTIVE'
@@ -873,8 +883,17 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             AND exception.status = 'OPEN')
       ORDER BY j.capture_at
     `;
+    const gstCompatible = [];
+    for (const row of candidates) {
+      const safety = this.assessSettlementGst(row.financial_snapshot, row.capture_at);
+      if (!safety.eligible) {
+        await this.recordSettlementGstHold(row.booking_id, safety);
+        continue;
+      }
+      gstCompatible.push(row);
+    }
     const now = new Date();
-    const ready = candidates
+    const ready = gstCompatible
       .map((row) => ({
         ...row,
         eligibility: settlementEligibilityAt(
@@ -988,25 +1007,29 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
               AND bank_account_version = ${Number(bankVersion)} AND currency = ${currency}
               AND cycle_date = ${cycle}::date AND provider = ${selectedProvider}`;
           batchId = randomUUID();
-          const amount = pending.reduce(
+          const grossEntitlement = pending.reduce(
             (sum, row) => sum + row.amount_paise,
             0n,
           );
+          const tds = calculateTdsPaise(grossEntitlement);
+          const netPayout = grossEntitlement - tds;
           const heldReason =
             selectedProvider === "DISABLED"
               ? "SETTLEMENT_PROVIDER_DISABLED"
-              : limit !== null && amount > limit
+              : limit !== null && netPayout > limit
                 ? "PARTNER_PAYOUT_LIMIT"
                 : null;
           await tx.$executeRaw`
             INSERT INTO settlement_batches
               (id, idempotency_key, partner_id, bank_account_id, bank_account_version,
-               currency, cycle_date, provider, status, amount_paise, eligibility_at,
-               hold_reason, finalization_cutoff_at, closing_evidence)
+               currency, cycle_date, provider, status, amount_paise,
+               gross_entitlement_paise, tds_rate_bps, tds_paise, net_payout_paise,
+               eligibility_at, hold_reason, finalization_cutoff_at, closing_evidence)
             VALUES (${batchId}::uuid, ${`settlement:${key}:v${versions[0]?.version ?? 1}`},
               ${partnerId}::uuid, ${bankId}::uuid, ${Number(bankVersion)}, ${currency},
               ${cycle}::date, ${selectedProvider}, ${heldReason ? "HELD" : "READY"},
-              ${amount}, ${pending[0].eligibility}, ${heldReason},
+              ${netPayout}, ${grossEntitlement}, ${TDS_RATE_BPS}, ${tds}, ${netPayout},
+              ${pending[0].eligibility}, ${heldReason},
               ${finalizationCutoffAt}, ${JSON.stringify(closingEvidence)}::jsonb)`;
         }
         for (const allocation of pending) {
@@ -1036,9 +1059,19 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             },
           ]);
         }
+        const totals = await tx.$queryRaw<Array<{ gross: bigint }>>`
+          SELECT COALESCE(sum(amount_paise), 0)::bigint gross
+          FROM settlement_allocations WHERE batch_id = ${batchId}::uuid`;
+        const grossEntitlement = totals[0]?.gross ?? 0n;
+        const tds = calculateTdsPaise(grossEntitlement);
+        const netPayout = calculateNetPayoutPaise(grossEntitlement);
         await tx.$executeRaw`
           UPDATE settlement_batches batch SET
-            amount_paise = totals.amount_paise,
+            amount_paise = ${netPayout},
+            gross_entitlement_paise = ${grossEntitlement},
+            tds_rate_bps = ${TDS_RATE_BPS},
+            tds_paise = ${tds},
+            net_payout_paise = ${netPayout},
             eligibility_at = LEAST(batch.eligibility_at, ${pending[0].eligibility}),
             finalization_cutoff_at = GREATEST(
               COALESCE(batch.finalization_cutoff_at, ${finalizationCutoffAt}),
@@ -1046,19 +1079,17 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             closing_evidence = ${JSON.stringify(closingEvidence)}::jsonb,
             status = CASE
               WHEN batch.provider = 'DISABLED' THEN 'HELD'
-              WHEN ${limit}::bigint IS NOT NULL AND totals.amount_paise > ${limit}::bigint THEN 'HELD'
+              WHEN ${limit}::bigint IS NOT NULL AND ${netPayout} > ${limit}::bigint THEN 'HELD'
               ELSE 'READY'
             END,
             hold_reason = CASE
               WHEN batch.provider = 'DISABLED' THEN 'SETTLEMENT_PROVIDER_DISABLED'
-              WHEN ${limit}::bigint IS NOT NULL AND totals.amount_paise > ${limit}::bigint
+              WHEN ${limit}::bigint IS NOT NULL AND ${netPayout} > ${limit}::bigint
                 THEN 'PARTNER_PAYOUT_LIMIT'
               ELSE NULL
             END,
             updated_at = now()
-          FROM (SELECT COALESCE(sum(amount_paise), 0)::bigint amount_paise
-            FROM settlement_allocations WHERE batch_id = ${batchId}::uuid) totals
-          WHERE batch.id = ${batchId}::uuid AND totals.amount_paise > 0`;
+          WHERE batch.id = ${batchId}::uuid AND ${grossEntitlement} > 0`;
       });
     await this.finalizeDueSettlementBatches();
   }
@@ -1099,18 +1130,22 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         // closing barrier open without being silently omitted.
         const relevant = await tx.$queryRaw<
           Array<{
+            booking_id: string;
             venue_id: string;
             cutoff_minutes: number | null;
             capture_at: Date;
+            financial_snapshot: unknown;
           }>
         >`
-          SELECT DISTINCT j.venue_id, venue.financial_cutoff_minutes cutoff_minutes,
-            j.capture_at
+          SELECT DISTINCT j.booking_id, j.venue_id,
+            venue.financial_cutoff_minutes cutoff_minutes,
+            j.capture_at, booking.financial_snapshot
           FROM financial_journal_entries j
           JOIN financial_postings posting
             ON posting.journal_entry_id = j.id
            AND posting.account = 'PARTNER_ENTITLEMENT'
           JOIN venues venue ON venue.id = j.venue_id
+          JOIN bookings booking ON booking.id = j.booking_id
           WHERE j.partner_id = ${batch.partner_id}::uuid
             AND j.currency = ${batch.currency}
             AND j.payout_eligible = true
@@ -1126,8 +1161,21 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           { venueId: string; cutoffMinutes: number; cycleDate: string }
         >();
         let missingSchedule = false;
+        let gstUnsafe = false;
         let latest = new Date(0);
         for (const row of relevant) {
+          const safety = this.assessSettlementGst(row.financial_snapshot, row.capture_at);
+          if (!safety.eligible) {
+            await this.recordSettlementGstHoldInTransaction(tx, row.booking_id, safety);
+            await tx.$executeRaw`
+              UPDATE settlement_batches
+              SET status = 'HELD', hold_reason = ${GST_SETTLEMENT_REVIEW_REASON},
+                  updated_at = now()
+              WHERE id = ${batch.id}::uuid AND finalized_at IS NULL`;
+            gstUnsafe = true;
+            missingSchedule = true;
+            continue;
+          }
           if (row.cutoff_minutes === null) {
             missingSchedule = true;
             continue;
@@ -1147,6 +1195,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             cycleDate: cycle,
           });
         }
+        if (gstUnsafe) continue;
         if (missingSchedule) {
           await tx.$executeRaw`
             UPDATE settlement_batches
@@ -1220,10 +1269,36 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         for (const row of candidateBookings)
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking-finance:${row.booking_id}`}))`;
 
+        const gstEvidence = await tx.$queryRaw<
+          Array<{ booking_id: string; capture_at: Date | null; financial_snapshot: unknown }>
+        >`
+          SELECT allocation.booking_id, journal.capture_at, booking.financial_snapshot
+          FROM settlement_allocations allocation
+          JOIN financial_journal_entries journal ON journal.id = allocation.journal_entry_id
+          JOIN bookings booking ON booking.id = allocation.booking_id
+          WHERE allocation.batch_id = ${candidate.id}::uuid
+          ORDER BY allocation.booking_id
+        `;
+        for (const row of gstEvidence) {
+          const safety = this.assessSettlementGst(row.financial_snapshot, row.capture_at);
+          if (!safety.eligible) {
+            await this.recordSettlementGstHoldInTransaction(tx, row.booking_id, safety);
+            await tx.$executeRaw`
+              UPDATE settlement_batches SET status = 'HELD',
+                hold_reason = ${GST_SETTLEMENT_REVIEW_REASON}, updated_at = now()
+              WHERE id = ${candidate.id}::uuid AND status = 'READY'
+            `;
+            return { held: true } as const;
+          }
+        }
+
         const rows = await tx.$queryRaw<
           Array<{
             id: string;
             amount_paise: bigint;
+            gross_entitlement_paise: bigint | null;
+            tds_paise: bigint | null;
+            net_payout_paise: bigint | null;
             payout_limit_paise: bigint | null;
           }>
         >`
@@ -1359,10 +1434,14 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         amount_paise: bigint;
         currency: string;
         partner_id: string;
+        gross_entitlement_paise: bigint | null;
+        tds_paise: bigint | null;
+        net_payout_paise: bigint | null;
         provider_reference: string;
       }>
     >`
-      SELECT a.id, a.batch_id, b.amount_paise, b.currency, b.partner_id, a.provider_reference
+      SELECT a.id, a.batch_id, b.amount_paise, b.currency, b.partner_id,
+        b.gross_entitlement_paise, b.tds_paise, b.net_payout_paise, a.provider_reference
       FROM payout_attempts a JOIN settlement_batches b ON b.id = a.batch_id
       WHERE a.status = 'UNKNOWN' AND a.provider = 'FAKE' AND a.provider_reference IS NOT NULL
       ORDER BY a.created_at LIMIT 50`;
@@ -1401,14 +1480,19 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           VALUES (${entryId}::uuid, ${source}, ${payoutEvent},
             ${allocation[0].booking_id}::uuid, ${allocation[0].venue_id}::uuid,
             ${attempt.partner_id}::uuid, ${attempt.currency}, now(), 'NONE', 'NOT_APPLICABLE', false)`;
-          await this.insertPostings(tx, entryId, attempt.currency, [
-            { account: "SETTLEMENT_ALLOCATION", amount: attempt.amount_paise },
-            {
-              account:
-                fakeResult === "REVERSED" ? "REVERSAL" : "COMPLETED_PAYOUT",
-              amount: -attempt.amount_paise,
-            },
-          ]);
+          const gross = attempt.gross_entitlement_paise ?? attempt.amount_paise;
+          const net = attempt.net_payout_paise ?? attempt.amount_paise;
+          const tds = attempt.tds_paise ?? 0n;
+          await this.insertPostings(tx, entryId, attempt.currency, fakeResult === "REVERSED"
+            ? [
+                { account: "SETTLEMENT_ALLOCATION", amount: gross },
+                { account: "REVERSAL", amount: -gross },
+              ]
+            : [
+                { account: "SETTLEMENT_ALLOCATION", amount: gross },
+                { account: "TDS_WITHHOLDING_LIABILITY", amount: -tds },
+                { account: "COMPLETED_PAYOUT", amount: -net },
+              ]);
         }
         await tx.$executeRaw`UPDATE payout_attempts SET status = ${fakeResult === "REVERSED" ? "REVERSED" : "CONFIRMED"},
         bank_utr = ${fakeResult === "REVERSED" ? null : `FAKEUTR${attempt.id.replace(/-/g, "").slice(0, 16)}`}, updated_at = now()
@@ -1581,6 +1665,60 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         partnerEntitlementPaise?: number;
       };
     };
+  }
+
+  private assessSettlementGst(snapshot: unknown, capturedAt?: Date | null) {
+    return assessSettlementGstSnapshot(snapshot, {
+      capturedAt,
+      historicalCompatibilityCutoffAt: settlementGstCompatibilityCutoff(
+        this.config.get<string>("GST_HISTORICAL_COMPATIBILITY_CUTOFF_AT"),
+      ),
+    });
+  }
+
+  private async recordSettlementGstHold(
+    bookingId: string,
+    result: ReturnType<typeof assessSettlementGstSnapshot>,
+  ): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      VALUES (
+        ${randomUUID()}::uuid,
+        ${`gst-settlement:${bookingId}`},
+        ${GST_SETTLEMENT_REVIEW_CATEGORY}, 'CRITICAL', 'booking', ${bookingId},
+        ${JSON.stringify({
+          reason: result.reason ?? GST_SETTLEMENT_REVIEW_REASON,
+          code: result.code,
+          bookingId,
+        })}::jsonb
+      )
+      ON CONFLICT (exception_key) DO UPDATE SET
+        status = 'OPEN', resolved_at = NULL, details = EXCLUDED.details
+    `;
+  }
+
+  private async recordSettlementGstHoldInTransaction(
+    tx: Prisma.TransactionClient,
+    bookingId: string,
+    result: ReturnType<typeof assessSettlementGstSnapshot>,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      INSERT INTO financial_exceptions
+        (id, exception_key, category, severity, entity_type, entity_id, details)
+      VALUES (
+        ${randomUUID()}::uuid,
+        ${`gst-settlement:${bookingId}`},
+        ${GST_SETTLEMENT_REVIEW_CATEGORY}, 'CRITICAL', 'booking', ${bookingId},
+        ${JSON.stringify({
+          reason: result.reason ?? GST_SETTLEMENT_REVIEW_REASON,
+          code: result.code,
+          bookingId,
+        })}::jsonb
+      )
+      ON CONFLICT (exception_key) DO UPDATE SET
+        status = 'OPEN', resolved_at = NULL, details = EXCLUDED.details
+    `;
   }
 
   private integerConfig(

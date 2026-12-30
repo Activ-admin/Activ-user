@@ -1,6 +1,7 @@
 process.env.FINANCIAL_WORKER_ENABLED = "true";
 process.env.DATABASE_URL = "postgresql://local/test";
 process.env.SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE = "true";
+process.env.EXTERNAL_FINANCIAL_OPERATIONS_ENABLED = "false";
 
 // Environment must be set before Nest evaluates ConfigModule.
 const workerModule =
@@ -12,9 +13,16 @@ const base = {
   FINANCIAL_WORKER_ENABLED: "true",
   DATABASE_URL: "postgresql://local/test",
   SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE: "true",
+  EXTERNAL_FINANCIAL_OPERATIONS_ENABLED: "false",
+  FINANCIAL_GST_ENABLED: "true",
+  GST_SUPPLIER_TAX_PROFILE_VERSION: "activ-gst-v1",
 };
 
 describe("financial worker configuration", () => {
+  it("requires an explicit boolean external-operation guard", () => {
+    expect(() => validateWorkerConfig({ ...base, EXTERNAL_FINANCIAL_OPERATIONS_ENABLED: undefined })).toThrow(/exactly true or false/);
+    expect(() => validateWorkerConfig({ ...base, EXTERNAL_FINANCIAL_OPERATIONS_ENABLED: "yes" })).toThrow(/exactly true or false/);
+  });
   it("forbids fake settlement evidence in production", () => {
     expect(() =>
       validateWorkerConfig({

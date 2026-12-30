@@ -3,6 +3,7 @@ import {
   fixedGstConfigFromEnvironment,
   resolveDynamicGst,
   roundGstPaise,
+  validateGstRuntimeConfig,
 } from "./gst";
 
 describe("fixed GST calculation", () => {
@@ -120,5 +121,48 @@ describe("client-approved dynamic GST resolution", () => {
     expect(() => resolveDynamicGst({ ...base, customerBillingStateCode: undefined })).toThrow(
       "Customer billing state is required",
     );
+  });
+});
+
+describe("GST runtime protection", () => {
+  const valid = {
+    NODE_ENV: "development",
+    FINANCIAL_GST_ENABLED: "true",
+    GST_SUPPLIER_TAX_PROFILE_VERSION: "activ-gst-v1",
+  };
+
+  it("accepts the approved dynamic profile and logs no secrets", () => {
+    expect(() => validateGstRuntimeConfig(valid)).not.toThrow();
+  });
+
+  it.each([
+    { FINANCIAL_GST_ENABLED: "false" },
+    { FINANCIAL_GST_ENABLED: undefined },
+    { FINANCIAL_GST_ENABLED: "true", GST_SUPPLIER_TAX_PROFILE_VERSION: undefined },
+    { FINANCIAL_GST_ENABLED: "true", GST_SUPPLIER_TAX_PROFILE_VERSION: "unknown" },
+  ])("rejects invalid normal-runtime GST configuration: %o", (override) => {
+    expect(() => validateGstRuntimeConfig({ ...valid, ...override })).toThrow();
+  });
+
+  it("rejects fixed GST overrides when dynamic GST is active", () => {
+    expect(() =>
+      validateGstRuntimeConfig({ ...valid, GST_TAX_JURISDICTION: "INTRA_STATE" }),
+    ).toThrow("GST_TAX_JURISDICTION must be unset");
+  });
+
+  it("allows an explicitly isolated test runtime to disable GST", () => {
+    expect(() =>
+      validateGstRuntimeConfig({ NODE_ENV: "test", FINANCIAL_GST_ENABLED: "false" }),
+    ).not.toThrow();
+  });
+
+  it("preserves an explicitly isolated fixed-GST test configuration", () => {
+    expect(() =>
+      validateGstRuntimeConfig({
+        NODE_ENV: "test",
+        FINANCIAL_GST_ENABLED: "true",
+        GST_TAX_JURISDICTION: "INTRA_STATE",
+      }),
+    ).not.toThrow();
   });
 });

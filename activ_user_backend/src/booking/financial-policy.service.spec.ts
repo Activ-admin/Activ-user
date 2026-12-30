@@ -317,6 +317,31 @@ describe("financial policy inheritance", () => {
 });
 
 describe("financial quote arithmetic", () => {
+  it("keeps the approved ₹1,341.60 customer total and ₹987.60 entitlement exact", () => {
+    const quote = buildFinancialQuote(
+      120_000n,
+      0n,
+      policy(FinancialPolicyType.PARTNER_COMMISSION, 1_500),
+      policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 1_000),
+      "UNCLASSIFIED",
+      null,
+      {
+        enabled: true,
+        jurisdiction: "INTRA_STATE",
+        supplierTaxProfileVersion: "activ-gst-v1",
+        customerBillingStateCode: "33",
+        partnerBillingStateCode: "33",
+        partnerGstin: "33AAAPT0001A1Z5",
+        partnerGstinVerified: true,
+      },
+    );
+
+    expect(quote.total).toBe(134_160);
+    expect(quote.gst?.customerPlatformFee.totalPaise).toBe(2_160);
+    expect(quote.gst?.partnerCommission.totalPaise).toBe(3_240);
+    expect(quote.financial.partnerEntitlementPaise).toBe(98_760);
+  });
+
   it("freezes the approved mixed-state ₹1,000 example with independent tax", () => {
     const quote = buildFinancialQuote(
       100_000n,
