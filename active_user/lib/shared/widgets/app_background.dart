@@ -17,7 +17,9 @@ class AppBackground extends StatelessWidget {
       color: AppColors.background,
       child: Stack(
         children: [
-          // Top radial glow matching assets/BG color.svg (#DAFF50 blurred at top center)
+          // Recreate the supplied SVG's blurred top-center glow with a native
+          // gradient. This avoids the hard clipped circle produced by SVG
+          // filter rendering on some platforms.
           if (showGradient)
             Positioned(
               top: 0,
@@ -29,13 +31,14 @@ class AppBackground extends StatelessWidget {
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
                       center: const Alignment(0, -1.15),
-                      radius: 1.15,
+                      radius: 1.45,
                       colors: [
-                        AppColors.primary.withValues(alpha: 0.24),
-                        AppColors.primary.withValues(alpha: 0.10),
+                        AppColors.primary.withValues(alpha: 0.20),
+                        AppColors.primary.withValues(alpha: 0.09),
+                        AppColors.primary.withValues(alpha: 0.025),
                         Colors.transparent,
                       ],
-                      stops: const [0.0, 0.45, 1.0],
+                      stops: const [0, 0.38, 0.68, 1],
                     ),
                   ),
                 ),

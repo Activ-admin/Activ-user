@@ -9,6 +9,7 @@ class AppOfferCard extends StatelessWidget {
   final VoidCallback? onRemove;
   final VoidCallback? onTap;
   final bool isFullWidth;
+  final double? width;
 
   const AppOfferCard({
     super.key,
@@ -18,6 +19,7 @@ class AppOfferCard extends StatelessWidget {
     this.onRemove,
     this.onTap,
     this.isFullWidth = false,
+    this.width,
   });
 
   @override
@@ -25,7 +27,7 @@ class AppOfferCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: SizedBox(
-        width: isFullWidth ? double.infinity : 240,
+        width: isFullWidth ? double.infinity : (width ?? 240),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -33,9 +35,9 @@ class AppOfferCard extends StatelessWidget {
             margin: EdgeInsets.only(top: (topBadgeText != null && topBadgeText!.isNotEmpty) ? 10 : 0),
             constraints: const BoxConstraints(minHeight: 72),
             padding: EdgeInsets.only(
-              top: 16,
+              top: 12,
               right: isFullWidth ? 16 : 12,
-              bottom: 16,
+              bottom: 12,
               left: 12,
             ),
             decoration: BoxDecoration(
@@ -52,15 +54,15 @@ class AppOfferCard extends StatelessWidget {
               children: [
                 // The % icon inside a scalloped black badge
                 SizedBox(
-                  width: 44,
-                  height: 44,
+                  width: 40,
+                  height: 40,
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
                       const Icon(
                         Icons.verified,
                         color: AppColors.black,
-                        size: 44,
+                        size: 40,
                       ),
                       Container(
                         width: 26,
@@ -145,13 +147,13 @@ class AppOfferCard extends StatelessWidget {
         AppText.bold(
           title,
           color: AppColors.textPrimary,
-          fontSize: 16,
+                        fontSize: 14,
         ),
         const SizedBox(height: 2),
         AppText.small(
           description,
           color: AppColors.textPrimary,
-          fontSize: 12,
+          fontSize: 11,
         ),
       ],
     );

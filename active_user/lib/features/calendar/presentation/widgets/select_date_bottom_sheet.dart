@@ -92,7 +92,7 @@ class _SelectDateBottomSheetState extends State<SelectDateBottomSheet> {
                 borderRadius: BorderRadius.circular(24),
               ),
             ),
-            child: AppText.bold('Apply', color: AppColors.black, fontSize: 14),
+            child: AppText.bold('Submit', color: AppColors.black, fontSize: 14),
           ),
         ],
       ),

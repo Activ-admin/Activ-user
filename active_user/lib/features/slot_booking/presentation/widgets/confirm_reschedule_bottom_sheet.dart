@@ -11,11 +11,15 @@ class RescheduleSummary {
   final String court;
   final String time;
   final String venue;
+  final int courtCount;
+  final int durationMinutes;
   const RescheduleSummary({
     required this.date,
     required this.court,
     required this.time,
     required this.venue,
+    this.courtCount = 1,
+    this.durationMinutes = 60,
   });
 }
 

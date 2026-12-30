@@ -84,6 +84,32 @@ class NotificationController extends ValueNotifier<NotificationState> {
     }
   }
 
+  Future<void> clearAll() async {
+    final ids = value.notifications.map((notification) => notification.id).toList();
+    if (ids.isEmpty) return;
+
+    // Keep the list cleared while requests complete. If an individual delete
+    // fails, fetch the server state so the user sees only notifications that
+    // could not actually be removed.
+    value = value.copyWith(notifications: const []);
+    for (final id in ids) {
+      try {
+        await deleteNotificationUseCase(id);
+      } catch (_) {
+        try {
+          final notifications = await getNotificationsUseCase();
+          notifications.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+          value = value.copyWith(notifications: notifications);
+        } catch (error) {
+          value = value.copyWith(
+            errorMessage: 'Failed to clear notifications: $error',
+          );
+        }
+        return;
+      }
+    }
+  }
+
   Map<String, List<NotificationEntity>> getGroupedNotifications() {
     final now = nowInIndia();
     final today = DateTime(now.year, now.month, now.day);

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show DefaultCupertinoLocalizations;
 import 'package:activ_user_app/core/theme/app_theme.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/services/push_service.dart';
@@ -52,6 +53,12 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'ACTIV',
       theme: AppTheme.darkTheme,
+      supportedLocales: const [Locale('en', 'US')],
+      localizationsDelegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+        DefaultCupertinoLocalizations.delegate,
+      ],
       initialRoute: AppRoutes.splash,
       onGenerateRoute: RouteGenerator.generateRoute,
       builder: (context, child) {

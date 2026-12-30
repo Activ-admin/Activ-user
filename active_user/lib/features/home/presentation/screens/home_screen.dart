@@ -525,11 +525,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       );
                                       if (mounted) setState(() {});
                                     },
-                                    onProfileTap: () {
-                                      Navigator.pushNamed(
+                                    onProfileTap: () async {
+                                      await Navigator.pushNamed(
                                         context,
                                         AppRoutes.profile,
                                       );
+                                      if (mounted) setState(() {});
                                     },
                                   ),
                                   const SizedBox(height: 16),

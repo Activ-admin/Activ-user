@@ -45,6 +45,8 @@ class RefundStatusBottomSheet extends StatelessWidget {
     final address = venue['cityCode']?.toString() ?? 'Indore';
 
     final bool isProviderProcessed =
+        status == 'APPROVED' ||
+        status == 'CREDITED' ||
         status == 'COMPLETED' ||
         status == 'SUCCEEDED' ||
         status == 'CAPTURED' ||

@@ -40,19 +40,22 @@ class VenueTypeSelector extends StatelessWidget {
               showClearIcon: false,
               onTap: () => onVenueSelected(venue));
           }).toList()),
-        const SizedBox(height: 16),
-        // Turf Types (6 vs 6 Turf)
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: turfTypes.map((turf) {
-            final isSelected = selectedTurfType == turf;
-            return FilterChipItem(
-              label: turf,
-              isSelected: isSelected,
-              showClearIcon: false,
-              onTap: () => onTurfSelected(turf));
-          }).toList()),
+        if (turfTypes.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: turfTypes.map((turf) {
+              final isSelected = selectedTurfType == turf;
+              return FilterChipItem(
+                label: turf,
+                isSelected: isSelected,
+                showClearIcon: false,
+                onTap: () => onTurfSelected(turf),
+              );
+            }).toList(),
+          ),
+        ],
       ]);
   }
 }

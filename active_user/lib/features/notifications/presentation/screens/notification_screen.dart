@@ -124,12 +124,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
             actions: [
               if (state.notifications.isNotEmpty)
                 TextButton(
-                  onPressed: () async {
-                    final ids = state.notifications.map((e) => e.id).toList();
-                    for (final id in ids) {
-                      await _controller.deleteNotification(id);
-                    }
-                  },
+                  onPressed: _controller.clearAll,
                   child: const Text(
                     'Clear All',
                     style: TextStyle(

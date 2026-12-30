@@ -268,10 +268,11 @@ class BookingTicketCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
-                    vertical: 8,
+                    vertical: 12,
                   ),
                   color: const Color(0xFFE8E8E8),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: _buildDetailColumn(

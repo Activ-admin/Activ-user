@@ -27,21 +27,29 @@ class TimeSlotGrid extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final displaySlots = allSlots.isNotEmpty
-        ? allSlots
-        : List.generate(6, (i) {
-            final now = DateTime.now();
-            return DateTime(now.year, now.month, now.day, 6 + i);
-          });
+    final displaySlots = allSlots;
+    if (displaySlots.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 20),
+        child: Center(
+          child: AppText(
+            'No partner slots available for this date and time.',
+            color: AppColors.grey99,
+            fontSize: 14,
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
 
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
-        childAspectRatio: 2.0,
+        childAspectRatio: 2.2,
         crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
+        mainAxisSpacing: 12,
       ),
       itemCount: displaySlots.length,
       itemBuilder: (context, index) {
@@ -53,8 +61,13 @@ class TimeSlotGrid extends ConsumerWidget {
 
         final isAvailable = availableSlots.contains(slot);
         final isSelected = selectedSlot == slot;
-        final timeString =
-            '${DateFormat('h').format(displaySlot)} - ${DateFormat('h a').format(slotEnd)}';
+        final startHour = DateFormat('h').format(displaySlot);
+        final endHour = DateFormat('h').format(slotEnd);
+        final startPeriod = DateFormat('a').format(displaySlot);
+        final endPeriod = DateFormat('a').format(slotEnd);
+        final timeString = startPeriod == endPeriod
+            ? '$startHour - $endHour $endPeriod'
+            : '$startHour $startPeriod - $endHour $endPeriod';
 
         // Fetch real court availability for this slot
         final controller = ref.read(bookSlotControllerProvider.notifier);
@@ -68,12 +81,17 @@ class TimeSlotGrid extends ConsumerWidget {
           subText =
               '$courtsAvail ${courtsAvail == 1 ? controller.resourceLabelSingular : controller.resourceLabel}';
         } else {
-          subText = 'Not available';
+          subText = controller.isSlotAlreadyBooked(
+            slot,
+            requiredPricePaise: requiredPricePaise,
+          )
+              ? 'Already Booked'
+              : 'Not available';
         }
 
         Color borderColor = Colors.transparent;
         Color textColor = AppColors.textPrimary;
-        Color subTextColor = AppColors.grey99.withValues(alpha: 0.5);
+        Color subTextColor = AppColors.grey99.withValues(alpha: 0.72);
 
         if (isSelected) {
           borderColor = AppColors.primary;
@@ -107,7 +125,7 @@ class TimeSlotGrid extends ConsumerWidget {
                     children: [
                       AppText.bold(
                         timeString,
-                        fontSize: 14, // reduced from 16
+                        fontSize: 16,
                         color: isSelected
                             ? AppColors.yellowColorLight
                             : textColor,
@@ -116,7 +134,7 @@ class TimeSlotGrid extends ConsumerWidget {
 
                       AppText.medium(
                         subText,
-                        fontSize: 9, // reduced from 10
+                        fontSize: 12,
                         color: isSelected
                             ? AppColors.yellowColorLight
                             : subTextColor,

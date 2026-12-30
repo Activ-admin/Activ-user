@@ -31,4 +31,19 @@ class VenueFilterData {
     'Friends & Family': ['court', 'table'],
     'Team sport': ['turf', 'cricket nets'],
   };
+
+  static const Map<String, List<String>> activityNameKeywords = {
+    'Solo': [
+      'gym', 'swim', 'yoga', 'pilates', 'boxing', 'crossfit', 'hiit',
+      'dance', 'climbing', 'archery', 'equestrian',
+    ],
+    'Friends & Family': [
+      'cricket', 'badminton', 'tennis', 'squash', 'pool', 'snooker',
+      'bowling', 'table tennis', 'pickleball', 'padel',
+    ],
+    'Team sport': [
+      'cricket', 'football', 'basketball', 'volleyball', 'hockey',
+      'futsal', 'box cricket', 'turf', 'frisbee',
+    ],
+  };
 }

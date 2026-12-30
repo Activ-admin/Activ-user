@@ -43,8 +43,8 @@ class BookYourSlotScreen extends ConsumerStatefulWidget {
 
 class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
   String _selectedPeriod = 'Morning';
-  String _selectedVenueType = 'Out-door';
-  String _selectedTurfType = '6 vs 6 Turf';
+  String? _selectedVenueType;
+  String? _selectedTurfType;
   bool _isContinuing = false;
 
   @override
@@ -80,6 +80,14 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
       requiredPricePaise: requiredPricePaise,
     );
     final selectedResourceCount = validSelection ? state.resourceQuantity : 0;
+    final venueTypes = controller.venueTypesForActivity(state.selectedActivity);
+    final turfTypes = controller.turfTypesForActivity(state.selectedActivity);
+    final selectedVenueType = venueTypes.contains(_selectedVenueType)
+        ? _selectedVenueType
+        : (venueTypes.isEmpty ? null : venueTypes.first);
+    final selectedTurfType = turfTypes.contains(_selectedTurfType)
+        ? _selectedTurfType
+        : (turfTypes.isEmpty ? null : turfTypes.first);
 
     // Bottom bar time string
     String bottomTimeString = '';
@@ -99,7 +107,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
     }
 
     // Filter slots based on selected period
-    int startHour = 0;
+    int startHour = 4;
     int endHour = 11; // Morning: midnight - 11:59 AM
     if (_selectedPeriod == 'Noon') {
       startHour = 12;
@@ -112,7 +120,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
       endHour = 23; // Night: 8 PM - 11:59 PM
     }
 
-    final List<DateTime> periodSlots = controller.getSlotTimesForPeriod(
+    final List<DateTime> periodSlots = controller.getPartnerSlotTimesForPeriod(
       startHour: startHour,
       endHour: endHour,
       selectedDate: state.selectedDate,
@@ -167,15 +175,15 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                     if (widget.isRescheduling) ...[
                       const SizedBox(height: 32),
                       AppText.bold(
-                        'Select an available slot',
+                        '${widget.currentReschedule?.courtCount ?? state.resourceQuantity} ${(widget.currentReschedule?.courtCount ?? state.resourceQuantity) == 1 ? 'Court' : 'Courts'} | ${(widget.currentReschedule?.durationMinutes ?? state.selectedDurationMinutes) ~/ 60} Hour Booking',
                         color: AppColors.primary,
-                        fontSize: 18,
+                        fontSize: 16,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       AppText.small(
                         'Choose an available time slot for rescheduling.',
-                        color: AppColors.textPrimary,
-                        fontSize: 14,
+                        color: AppColors.grey99,
+                        fontSize: 12,
                       ),
                       const SizedBox(height: 16),
                     ] else ...[
@@ -183,22 +191,36 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                       BookingActivitySelector(
                         activities: controller.activityNames,
                         selectedActivity: state.selectedActivity,
-                        onActivitySelected: controller.selectActivity,
+                        onActivitySelected: (activity) {
+                          controller.selectActivity(activity);
+                          final activityVenueTypes =
+                              controller.venueTypesForActivity(activity);
+                          final activityTurfTypes =
+                              controller.turfTypesForActivity(activity);
+                          setState(() {
+                            _selectedVenueType = activityVenueTypes.isEmpty
+                                ? null
+                                : activityVenueTypes.first;
+                            _selectedTurfType = activityTurfTypes.isEmpty
+                                ? null
+                                : activityTurfTypes.first;
+                          });
+                        },
                       ),
 
                       const AppDivider(),
 
                       VenueTypeSelector(
-                        venueTypes: const ['In-door', 'Out-door'],
-                        selectedVenueType: _selectedVenueType,
+                        venueTypes: venueTypes,
+                        selectedVenueType: selectedVenueType,
                         onVenueSelected: (venueType) {
                           setState(() {
                             _selectedVenueType = venueType;
                           });
                           controller.clearSelection();
                         },
-                        turfTypes: const ['6 vs 6 Turf', '8 vs 8 Turf'],
-                        selectedTurfType: _selectedTurfType,
+                        turfTypes: turfTypes,
+                        selectedTurfType: selectedTurfType,
                         onTurfSelected: (turfType) {
                           setState(() {
                             _selectedTurfType = turfType;
@@ -212,6 +234,12 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                       const SizedBox(height: 16),
                     ],
 
+                    AppText.bold(
+                      'Book Slots',
+                      color: AppColors.textPrimary,
+                      fontSize: 18,
+                    ),
+                    const SizedBox(height: 12),
                     SlotPeriodTabs(
                       selectedPeriod: _selectedPeriod,
                       onPeriodSelected: (p) {

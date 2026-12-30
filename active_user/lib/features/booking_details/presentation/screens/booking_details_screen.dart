@@ -132,9 +132,22 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     }
   }
 
-  void _showRefundStatus() {
-    final booking = _booking;
-    final refunds = (booking?['refunds'] as List?) ?? const [];
+  Future<void> _showRefundStatus() async {
+    final bookingId = _bookingId;
+    if (bookingId == null) return;
+    Map<String, dynamic> booking = _booking ?? {};
+    try {
+      booking = await ActivApiClient.instance.getBooking(bookingId);
+      if (!mounted) return;
+      setState(() => _booking = booking);
+    } on ActivApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message)),
+      );
+      return;
+    }
+    final refunds = (booking['refunds'] as List?) ?? const [];
     if (refunds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -148,7 +161,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
     RefundStatusBottomSheet.show(
       context,
-      booking: booking ?? {},
+      booking: booking,
       refund: refund,
     );
   }
@@ -182,6 +195,13 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   String _formatTime(String? iso) {
     final time = DateTime.tryParse(iso ?? '');
     return time == null ? '' : DateFormat('h:mm a').format(toIndiaTime(time));
+  }
+
+  String _formatTransactionDateTime(String? iso) {
+    final time = DateTime.tryParse(iso ?? '');
+    return time == null
+        ? ''
+        : DateFormat("h:mm a 'on' d MMMM yyyy").format(toIndiaTime(time));
   }
 
   String _formatInr(dynamic paise) {
@@ -319,7 +339,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 AppText.small(
-                                  _formatTime(
+                                  _formatTransactionDateTime(
                                     paymentMap?['createdAt']?.toString() ??
                                         booking?['createdAt']?.toString(),
                                   ),

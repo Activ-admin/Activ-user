@@ -13,6 +13,7 @@ class VenueOfferCard extends StatelessWidget {
       title: offer.title,
       description: offer.description,
       topBadgeText: offer.activityName,
+      width: 224,
     );
   }
 }

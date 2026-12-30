@@ -5,7 +5,7 @@ import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 import 'package:activ_user_app/shared/widgets/app_svg.dart';
 
-class PromoBannerCard extends StatelessWidget {
+class PromoBannerCard extends StatefulWidget {
   final String title;
   final String? image;
   final List<Color>? gradientColors;
@@ -22,13 +22,21 @@ class PromoBannerCard extends StatelessWidget {
   });
 
   @override
+  State<PromoBannerCard> createState() => _PromoBannerCardState();
+}
+
+class _PromoBannerCardState extends State<PromoBannerCard> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors =
-        gradientColors ??
+        widget.gradientColors ??
         const [AppColors.deepBlueGradient, AppColors.purpleGradient];
 
-    return Container(
-      width: width ?? math.min(341.0, MediaQuery.of(context).size.width - 32),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      width: widget.width ?? math.min(341.0, MediaQuery.of(context).size.width - 32),
       height: 74,
       margin: const EdgeInsets.only(right: 12),
       decoration: BoxDecoration(
@@ -40,8 +48,10 @@ class PromoBannerCard extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 12,
+            color: _pressed
+                ? AppColors.primary.withValues(alpha: 0.42)
+                : Colors.black.withValues(alpha: 0.45),
+            blurRadius: _pressed ? 18 : 12,
             offset: const Offset(0, 6),
           ),
         ],
@@ -49,7 +59,8 @@ class PromoBannerCard extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onTap,
+          onTap: widget.onTap,
+          onHighlightChanged: (value) => setState(() => _pressed = value),
           borderRadius: BorderRadius.circular(12),
           splashColor: Colors.black26,
           highlightColor: Colors.black12,
@@ -58,8 +69,8 @@ class PromoBannerCard extends StatelessWidget {
             child: Row(
           children: [
             // Left Graphic Illustration (56x56)
-            if (image != null)
-              Image.asset(image!, width: 56, height: 56, fit: BoxFit.contain)
+            if (widget.image != null)
+              Image.asset(widget.image!, width: 56, height: 56, fit: BoxFit.contain)
             else
               AppSvg(
                 AppAssets.radioButton,
@@ -71,7 +82,7 @@ class PromoBannerCard extends StatelessWidget {
             // Middle Text
             Expanded(
               child: AppText.bold(
-                title,
+                widget.title,
                 color: AppColors.textPrimary,
                 fontSize: 18,
                 height: 1.16, // 21px line height for 18px size

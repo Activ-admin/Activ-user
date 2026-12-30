@@ -9,6 +9,7 @@ class VenueSummaryCard extends StatelessWidget {
   final String name;
   final String sport;
   final String location;
+  final bool showSport;
 
   const VenueSummaryCard({
     super.key,
@@ -16,6 +17,7 @@ class VenueSummaryCard extends StatelessWidget {
     required this.name,
     required this.sport,
     required this.location,
+    this.showSport = true,
   });
 
   @override
@@ -43,7 +45,8 @@ class VenueSummaryCard extends StatelessWidget {
             children: [
               AppText.bold(name, color: AppColors.textPrimary),
               const SizedBox(height: 4),
-              Row(
+              if (showSport)
+                Row(
                 children: [
                   Flexible(
                     child: _IconText(
@@ -62,7 +65,12 @@ class VenueSummaryCard extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
+                )
+              else
+                _IconText(
+                  iconPath: AppAssets.location,
+                  label: location,
+                ),
             ],
           ),
         ),

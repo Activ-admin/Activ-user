@@ -4,7 +4,7 @@ import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:activ_user_app/shared/widgets/app_text.dart';
 
-class SportCategoryCard extends StatelessWidget {
+class SportCategoryCard extends StatefulWidget {
   final String label;
   final String iconPath;
   final String iconUrl;
@@ -25,15 +25,35 @@ class SportCategoryCard extends StatelessWidget {
   });
 
   @override
+  State<SportCategoryCard> createState() => _SportCategoryCardState();
+}
+
+class _SportCategoryCardState extends State<SportCategoryCard> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        constraints: BoxConstraints(minWidth: width ?? 84),
-        height: height,
-        margin: margin,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        constraints: BoxConstraints(minWidth: widget.width ?? 84),
+        height: widget.height,
+        margin: widget.margin,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
+          boxShadow: _pressed
+              ? [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.42),
+                    blurRadius: 18,
+                    spreadRadius: 1,
+                  ),
+                ]
+              : const [],
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -63,16 +83,16 @@ class SportCategoryCard extends StatelessWidget {
               // Icon
               Expanded(
                 child: Center(
-                  child: iconUrl.isNotEmpty
+                  child: widget.iconUrl.isNotEmpty
                       ? AppSvgNetwork(
-                          iconUrl,
+                          widget.iconUrl,
                           width: 80,
                           height: 80,
-                          fallbackAsset: iconPath,
+                          fallbackAsset: widget.iconPath,
                         )
-                      : iconPath.endsWith('.svg')
-                          ? AppSvg(iconPath, width: 80, height: 80)
-                          : Image.asset(iconPath, width: 80, height: 80),
+                      : widget.iconPath.endsWith('.svg')
+                          ? AppSvg(widget.iconPath, width: 80, height: 80)
+                          : Image.asset(widget.iconPath, width: 80, height: 80),
                 ),
               ),
               const SizedBox(height: 8),
@@ -80,7 +100,7 @@ class SportCategoryCard extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: AppText.medium(
-                  label.replaceAll(' ', '\n'),
+                  widget.label.replaceAll(' ', '\n'),
                   color: AppColors.greyBorder,
                   fontSize: 14,
                   textAlign: TextAlign.center,

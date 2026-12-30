@@ -190,14 +190,7 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
         if (rating < ratingAbove) return false;
       }
       if (activityType != null) {
-        final type = (venue['type'] ?? venue['category'] ?? '')
-            .toString()
-            .toLowerCase();
-        final allowedTypes =
-            VenueFilterData.activityTypeValues[activityType] ?? const [];
-        if (!allowedTypes.any((allowedType) => type.contains(allowedType))) {
-          return false;
-        }
+        if (!_matchesActivityType(venue, activityType)) return false;
       }
       if (maxDistanceKm != null) {
         final distance = (venue['distanceKm'] as num?)?.toDouble();
@@ -208,30 +201,68 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
 
     if (sort == 'price-asc') {
       results.sort(
-        (a, b) => ((a['price'] as num?)?.toDouble() ?? 0).compareTo(
-          (b['price'] as num?)?.toDouble() ?? 0,
-        ),
+        (a, b) => _venuePrice(a).compareTo(_venuePrice(b)),
       );
     } else if (sort == 'price-desc') {
       results.sort(
-        (a, b) => ((b['price'] as num?)?.toDouble() ?? 0).compareTo(
-          (a['price'] as num?)?.toDouble() ?? 0,
-        ),
+        (a, b) => _venuePrice(b).compareTo(_venuePrice(a)),
       );
     } else if (sort == 'rating') {
       results.sort(
-        (a, b) => ((b['rating'] as num?)?.toDouble() ?? 0).compareTo(
-          (a['rating'] as num?)?.toDouble() ?? 0,
+        (a, b) => _numericValue(b['rating']).compareTo(
+          _numericValue(a['rating']),
         ),
       );
     } else if (sort == 'popular') {
       results.sort(
-        (a, b) => ((b['reviews'] as num?)?.toInt() ?? 0).compareTo(
-          (a['reviews'] as num?)?.toInt() ?? 0,
+        (a, b) => _numericValue(
+          b['reviews'] ?? b['reviewCount'],
+        ).compareTo(
+          _numericValue(a['reviews'] ?? a['reviewCount']),
         ),
       );
     }
     return results;
+  }
+
+  bool _matchesActivityType(Map<String, dynamic> venue, String activityType) {
+    final keywords = VenueFilterData.activityNameKeywords[activityType] ??
+        const <String>[];
+    final activities = venue['activities'];
+    final searchableValues = <String>[
+      venue['type']?.toString() ?? '',
+      venue['category']?.toString() ?? '',
+    ];
+    if (activities is List) {
+      for (final item in activities) {
+        if (item is! Map) continue;
+        final nested = item['activity'];
+        final activity = nested is Map ? nested : item;
+        for (final key in const ['name', 'sportCode', 'type', 'category']) {
+          final value = activity[key];
+          if (value != null) searchableValues.add(value.toString());
+        }
+      }
+    }
+    final searchable = searchableValues.join(' ').toLowerCase();
+    if (keywords.any(searchable.contains)) return true;
+    final allowedTypes = VenueFilterData.activityTypeValues[activityType] ??
+        const <String>[];
+    return allowedTypes.any(searchable.contains);
+  }
+
+  double _venuePrice(Map<String, dynamic> venue) {
+    final paise = venue['fromPricePaise'] ?? venue['startingPricePaise'];
+    if (paise != null) {
+      return (double.tryParse(paise.toString()) ?? 0) / 100;
+    }
+    final price = venue['price'] ?? venue['startingPrice'];
+    return double.tryParse(price?.toString() ?? '') ?? 0;
+  }
+
+  double _numericValue(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0;
   }
 
   double? _ratingThreshold(List<String> filters) {
@@ -270,7 +301,7 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
     final selectedSportIconUrl =
         _sports[_selectedSportIndex]['iconUrl']?.toString() ?? '';
 
-    return AppBackground(child: Scaffold(
+    return AppBackground(showGradient: false, child: Scaffold(
       backgroundColor: Colors.transparent,
       bottomNavigationBar: _isBottomNavVisible
           ? CustomBottomNavBar(

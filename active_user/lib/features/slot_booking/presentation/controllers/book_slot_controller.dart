@@ -9,6 +9,8 @@ import 'package:activ_user_app/core/utils/india_time.dart';
 class BookSlotController extends Notifier<BookSlotState> {
   int _loadVersion = 0;
   Future<Map<String, dynamic>>? _attemptInFlight;
+  final Map<String, List<String>> _activityVariations = {};
+  final Map<String, String> _facilityTypes = {};
 
   @override
   BookSlotState build() {
@@ -19,6 +21,37 @@ class BookSlotController extends Notifier<BookSlotState> {
   String? get venueName => state.venueName;
   String? get venueCity => state.venueCity;
   List<String> get activityNames => state.activityNames;
+
+  List<String> venueTypesForActivity(String? activity) {
+    if (activity == null) return const [];
+    final activityId = state.activityIds[activity];
+    final facilityTypes = state.facilityActivityIds.entries
+        .where((entry) => entry.value == activityId)
+        .map((entry) => _facilityTypes[entry.key]?.toLowerCase() ?? '')
+        .toList();
+    if (facilityTypes.any((type) => type.contains('turf'))) {
+      return const ['Out-door'];
+    }
+    final variations = _activityVariations[activity] ?? const [];
+    final normalized = variations.map((item) => item.toLowerCase()).toList();
+    final options = <String>[];
+    if (normalized.any((item) => item.contains('indoor') || item.contains('in-door')) ||
+        activity.toLowerCase().contains('gym')) {
+      options.add('In-door');
+    }
+    if (normalized.any((item) => item.contains('outdoor') || item.contains('out-door') || item.contains('turf')) ||
+        facilityTypes.any((type) => type.contains('outdoor') || type.contains('out-door'))) {
+      options.add('Out-door');
+    }
+    return options.isEmpty ? const ['In-door', 'Out-door'] : options;
+  }
+
+  List<String> turfTypesForActivity(String? activity) {
+    if (activity == null) return const [];
+    return (_activityVariations[activity] ?? const [])
+        .where((item) => item.toLowerCase().contains('turf'))
+        .toList();
+  }
   DateTime? get selectedDate => state.selectedDate;
   DateTime? get selectedStartTime => state.selectedStartTime;
   Future<Map<String, dynamic>>? get attemptInFlight => _attemptInFlight;
@@ -61,19 +94,28 @@ class BookSlotController extends Notifier<BookSlotState> {
 
   int get minPlayerCount => selectedBookingConfig == null
       ? 1
-      : _toInt(selectedBookingConfig?['minParticipants']).clamp(1, 1000000);
+      : _toInt(selectedBookingConfig?['minParticipants'])
+            .clamp(1, 1000000)
+            .toInt();
   int get maxPlayerCount {
     final config = selectedBookingConfig;
-    if (config == null) return 30;
+    if (config == null) return minPlayerCount;
     var maximum = _toInt(
       config['maxParticipants'],
-    ).clamp(minPlayerCount, 1000000);
+    );
     final perResource = _toInt(config['maxParticipantsPerResource']);
-    if (perResource > 0) {
-      maximum = maximum.clamp(
-        minPlayerCount,
-        perResource * state.resourceQuantity,
-      );
+    if (maximum <= 0) {
+      maximum = perResource > 0
+          ? (perResource * state.resourceQuantity).clamp(
+              minPlayerCount,
+              1000000,
+            ).toInt()
+          : minPlayerCount;
+    }
+    maximum = maximum.clamp(minPlayerCount, 1000000).toInt();
+    final perResourceLimit = perResource * state.resourceQuantity;
+    if (perResourceLimit >= minPlayerCount) {
+      maximum = maximum.clamp(minPlayerCount, perResourceLimit).toInt();
     }
     if (config['inventoryType'] == 'PARTICIPANT') {
       final byDuration =
@@ -81,8 +123,8 @@ class BookSlotController extends Notifier<BookSlotState> {
       final available = byDuration is Map
           ? _toInt(byDuration['${state.selectedDurationMinutes}'])
           : _toInt(_selectedAvailabilityItem?['availableParticipantQuantity']);
-      if (available > 0) {
-        maximum = maximum.clamp(minPlayerCount, available);
+      if (available >= minPlayerCount) {
+        maximum = maximum.clamp(minPlayerCount, available).toInt();
       }
     }
     return maximum;
@@ -90,13 +132,15 @@ class BookSlotController extends Notifier<BookSlotState> {
 
   int get minResourceQuantity => selectedBookingConfig == null
       ? 1
-      : _toInt(selectedBookingConfig?['minResourceQuantity']).clamp(1, 1000000);
+      : _toInt(selectedBookingConfig?['minResourceQuantity'])
+            .clamp(1, 1000000)
+            .toInt();
   int get maxResourceQuantity {
     final config = selectedBookingConfig;
     if (config == null) return 1;
     var maximum = _toInt(
       config['maxResourceQuantity'],
-    ).clamp(minResourceQuantity, 1000000);
+    ).clamp(minResourceQuantity, 1000000).toInt();
     if (config['inventoryType'] == 'RESOURCE') {
       final byDuration =
           _selectedAvailabilityItem?['maxBookableQuantityByDuration'];
@@ -104,7 +148,7 @@ class BookSlotController extends Notifier<BookSlotState> {
           ? _toInt(byDuration['${state.selectedDurationMinutes}'])
           : _toInt(_selectedAvailabilityItem?['availableResourceQuantity']);
       if (available > 0) {
-        maximum = maximum.clamp(minResourceQuantity, available);
+        maximum = maximum.clamp(minResourceQuantity, available).toInt();
       }
     }
     return maximum;
@@ -229,6 +273,7 @@ class BookSlotController extends Notifier<BookSlotState> {
       debugPrint('BOOK SLOT VENUE RAW: $venue');
       final facilities = <String, String>{};
       final facilityActivityIds = <String, String>{};
+      final facilityTypes = <String, String>{};
       for (final raw
           in (venue['facilities'] as List? ?? [])
               .whereType<Map<String, dynamic>>()) {
@@ -237,10 +282,12 @@ class BookSlotController extends Notifier<BookSlotState> {
         if (id != null && activityId != null) {
           facilities[id] = raw['name']?.toString() ?? 'Court';
           facilityActivityIds[id] = activityId;
+          facilityTypes[id] = raw['type']?.toString() ?? '';
         }
       }
       final activityIds = <String, String>{};
       final activityNames = <String>[];
+      final activityVariations = <String, List<String>>{};
       for (final raw in (venue['activities'] as List? ?? [])) {
         final activity =
             raw is Map<String, dynamic> &&
@@ -252,6 +299,12 @@ class BookSlotController extends Notifier<BookSlotState> {
         if (id != null && name != null) {
           activityIds[name] = id;
           activityNames.add(name);
+          final variations = activity['variations'] ?? activity['venueTypes'];
+          if (variations is List) {
+            activityVariations[name] = variations
+                .map((value) => value.toString())
+                .toList();
+          }
         }
       }
       state = state.copyWith(
@@ -262,6 +315,12 @@ class BookSlotController extends Notifier<BookSlotState> {
         activityIds: activityIds,
         activityNames: activityNames,
       );
+      _facilityTypes
+        ..clear()
+        ..addAll(facilityTypes);
+      _activityVariations
+        ..clear()
+        ..addAll(activityVariations);
       debugPrint('BOOK SLOT VENUE FACILITIES LOADED: $facilities');
       debugPrint('BOOK SLOT VENUE FACILITY ACTIVITY IDS: $facilityActivityIds');
       debugPrint('BOOK SLOT VENUE ACTIVITIES LOADED: $activityNames');
@@ -300,11 +359,13 @@ class BookSlotController extends Notifier<BookSlotState> {
     state = state.copyWith(selectedDurationMinutes: minutes);
     if (selectedSlotId != null) {
       state = state.copyWith(
-        playerCount: state.playerCount.clamp(minPlayerCount, maxPlayerCount),
+        playerCount: state.playerCount
+            .clamp(minPlayerCount, maxPlayerCount)
+            .toInt(),
         resourceQuantity: state.resourceQuantity.clamp(
           minResourceQuantity,
           maxResourceQuantity,
-        ),
+        ).toInt(),
       );
       if (!hasValidSelection()) clearSelection();
     }
@@ -330,11 +391,13 @@ class BookSlotController extends Notifier<BookSlotState> {
   void selectCourt(String courtId) {
     state = state.copyWith(selectedCourtIds: [courtId]);
     state = state.copyWith(
-      playerCount: state.playerCount.clamp(minPlayerCount, maxPlayerCount),
+      playerCount: state.playerCount
+          .clamp(minPlayerCount, maxPlayerCount)
+          .toInt(),
       resourceQuantity: state.resourceQuantity.clamp(
         minResourceQuantity,
         maxResourceQuantity,
-      ),
+      ).toInt(),
     );
   }
 
@@ -483,6 +546,70 @@ class BookSlotController extends Notifier<BookSlotState> {
     }
     final list = times.toList()..sort();
     return list;
+  }
+
+  /// Returns partner-configured starts for display, including sold-out starts.
+  /// [getAvailableStartTimes] remains the source for selectable slots.
+  List<DateTime> getPartnerSlotTimesForPeriod({
+    required int startHour,
+    required int endHour,
+    DateTime? selectedDate,
+    int? requiredPricePaise,
+  }) {
+    final times = <DateTime>{};
+    final nowUtc = DateTime.now().toUtc();
+    for (final item in state.availability) {
+      final startsUtc = DateTime.tryParse('${item['startsAt']}');
+      if (startsUtc == null || !startsUtc.toUtc().isAfter(nowUtc)) continue;
+      final starts = toIndiaTime(startsUtc);
+      if (selectedDate != null) {
+        final selected = toIndiaTime(selectedDate);
+        if (starts.year != selected.year ||
+            starts.month != selected.month ||
+            starts.day != selected.day) {
+          continue;
+        }
+      }
+      if (!_matchesActivity(item) ||
+          !_matchesDuration(item) ||
+          !_matchesPrice(item, requiredPricePaise)) {
+        continue;
+      }
+      if (starts.hour >= startHour && starts.hour <= endHour) {
+        times.add(startsUtc.toUtc());
+      }
+    }
+
+    // Keep the hourly grid visible for hours without partner inventory so the
+    // user sees the same disabled slot cards instead of an empty-state sentence.
+    final date = selectedDate == null
+        ? toIndiaTime(DateTime.now())
+        : toIndiaTime(selectedDate);
+    for (var hour = startHour; hour <= endHour; hour++) {
+      final wallTime = DateTime.utc(date.year, date.month, date.day, hour);
+      times.add(wallTime.subtract(indiaUtcOffset));
+    }
+    return times.toList()..sort();
+  }
+
+  bool isSlotAlreadyBooked(DateTime slotStart, {int? requiredPricePaise}) {
+    for (final item in state.availability) {
+      final starts = DateTime.tryParse('${item['startsAt']}')?.toUtc();
+      if (starts != slotStart.toUtc() ||
+          !_matchesActivity(item) ||
+          !_matchesDuration(item) ||
+          !_matchesPrice(item, requiredPricePaise)) {
+        continue;
+      }
+      final status = item['status']?.toString().toUpperCase().replaceAll('-', '_');
+      if (status == 'BOOKED' ||
+          status == 'ALREADY_BOOKED' ||
+          status == 'FULLY_BOOKED' ||
+          status == 'SOLD_OUT') {
+        return true;
+      }
+    }
+    return false;
   }
 
   List<CourtModel> getAvailableCourtsForSelectedTime({

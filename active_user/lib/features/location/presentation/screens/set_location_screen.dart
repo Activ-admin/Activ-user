@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/models/selected_location.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
@@ -442,64 +443,25 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox(
-                        width: 170,
-                        height: 170,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Container(
-                              width: 170,
-                              height: 170,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: AppColors.primary.withValues(alpha: 0.2),
-                                  width: 1,
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: AppColors.primary.withValues(alpha: 0.45),
-                                  width: 1.2,
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 68,
-                              height: 68,
-                              decoration: const BoxDecoration(
-                                color: AppColors.primary,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.location_on,
-                                color: AppColors.black,
-                                size: 34,
-                              ),
-                            ),
-                          ],
-                        ),
+                        width: 190,
+                        height: 190,
+                        child: AppSvg(AppAssets.outOfBonds),
                       ),
                       const SizedBox(height: 28),
                       AppText.medium(
-                        'No ACTIV cities found',
+                        'Out of Bounds',
                         color: AppColors.textPrimary,
                         fontSize: 16,
                       ),
                       const SizedBox(height: 8),
                       AppText.bold(
-                        'Try another city',
+                        'We are not ACTIV here',
                         color: AppColors.primary,
                         fontSize: 22,
                       ),
                       const SizedBox(height: 8),
                       AppText.small(
-                        'We currently operate in the cities listed on this screen.',
+                        'our team is working on this location',
                         color: AppColors.grey99,
                         fontSize: 13,
                       ),
@@ -527,6 +489,29 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      GestureDetector(
+                        onTap: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await SharedPrefService.setOutOfBoundsNotifyMe(true);
+                          if (!mounted) return;
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'We will notify you when ACTIV is available in this location.',
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'Notify me when available',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 14,
+                            decoration: TextDecoration.underline,
+                            decorationColor: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 )

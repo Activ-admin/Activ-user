@@ -3,6 +3,7 @@ import 'package:activ_user_app/shared/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
+import 'package:activ_user_app/core/utils/profile_image_helper.dart';
 
 class HomeHeader extends StatelessWidget {
   final String? userName;
@@ -24,6 +25,9 @@ class HomeHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final profileImage = getProfileImageProvider(
+      SharedPrefService.profilePhotoBase64,
+    );
     return Row(
       children: [
         // User Info & Location Column
@@ -122,11 +126,26 @@ class HomeHeader extends StatelessWidget {
               color: AppColors.lightGrey,
               shape: BoxShape.circle,
             ),
-            child: AppSvg(
-              AppAssets.navProfile,
-              color: AppColors.textGrey,
-              height: 30,
-              width: 30,
+            child: ClipOval(
+              child: profileImage == null
+                  ? AppSvg(
+                      AppAssets.navProfile,
+                      color: AppColors.textGrey,
+                      height: 30,
+                      width: 30,
+                    )
+                  : Image(
+                      image: profileImage,
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => AppSvg(
+                        AppAssets.navProfile,
+                        color: AppColors.textGrey,
+                        height: 30,
+                        width: 30,
+                      ),
+                    ),
             ),
           ),
         ),

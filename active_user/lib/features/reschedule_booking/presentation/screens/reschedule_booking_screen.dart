@@ -139,6 +139,14 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     return int.tryParse('$value');
   }
 
+  int get _bookingResourceCount {
+    final attempt = _booking?['attempt'];
+    final value = _booking?['resourceQuantity'] ??
+        _booking?['quantity'] ??
+        (attempt is Map ? attempt['quantity'] : null);
+    return (_toInt(value) ?? 1).clamp(1, 20).toInt();
+  }
+
   Future<void> _handleContinue() async {
     if (widget.isCancelMode) {
       await _submitCancellation();
@@ -157,6 +165,10 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
             ? ''
             : '${DateFormat('h:mm a').format(toIndiaTime(start))} - '
                   '${end == null ? '' : DateFormat('h:mm a').format(toIndiaTime(end))}',
+        courtCount: _bookingResourceCount,
+        durationMinutes: start != null && end != null
+            ? end.difference(start).inMinutes
+            : 60,
       );
       Navigator.push(
         context,
@@ -256,7 +268,20 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
     final booking = _booking;
     final venueName = _venue['name']?.toString() ?? 'ACTIV Venue';
     final facilityName = _facility['name']?.toString() ?? 'Activity';
-    final cityCode = _venue['cityCode']?.toString() ?? '';
+    final venueAddress = [
+      (_venue['address'] ?? _venue['addressLine1'])?.toString(),
+      (_venue['locality'] ?? _venue['neighborhood'])?.toString(),
+      _venue['city']?.toString(),
+    ].where((value) => value != null && value.trim().isNotEmpty).join(', ');
+    final location = venueAddress.isNotEmpty
+        ? venueAddress
+        : (_venue['cityCode']?.toString() ?? '');
+    final activityType = _slot['venueType']?.toString() ??
+        _booking?['venueType']?.toString() ??
+        'Activity';
+    final activityVariation = _slot['configurationName']?.toString() ??
+        _slot['courtType']?.toString() ??
+        facilityName;
     final slotTime =
         '${_formatTime(booking?['startsAt']?.toString())} - ${_formatTime(_slot['endsAt']?.toString())}';
 
@@ -289,13 +314,16 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
                       VenueSummaryCard(
                         name: venueName,
                         sport: facilityName,
-                        location: cityCode,
+                        location: location,
+                        showSport: false,
                       ),
                       const SizedBox(height: 32),
                       _buildBookingSummaryCard(
-                        venueName,
+                        activityType,
                         facilityName,
+                        activityVariation,
                         slotTime,
+                        _bookingResourceCount,
                       ),
                       const SizedBox(height: 40),
                       _buildReschedulingPolicy(),
@@ -319,13 +347,17 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
                         title: widget.isCancelMode
                             ? 'Continue'
                             : 'Select New Slot',
-                        onTap: (_isConfirmed && !_isSubmitting)
+                        onTap: (_isConfirmed &&
+                                _selectedReason?.trim().isNotEmpty == true &&
+                                !_isSubmitting)
                             ? _handleContinue
                             : null,
                         backgroundColor: AppColors.blackColor2,
                         textColor: AppColors.primary,
                         showArrow: true,
-                        isDisabled: !_isConfirmed || _isSubmitting,
+                        isDisabled: !_isConfirmed ||
+                            _selectedReason?.trim().isNotEmpty != true ||
+                            _isSubmitting,
                       ),
                       const SizedBox(height: 24),
                     ],
@@ -393,9 +425,11 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   }
 
   Widget _buildBookingSummaryCard(
-    String venueName,
+    String activityType,
     String facilityName,
+    String activityVariation,
     String slotTime,
+    int courtCount,
   ) {
     return AppCard(
       padding: const EdgeInsets.all(20),
@@ -441,7 +475,17 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
             ],
           ),
           const AppDivider(verticalPadding: 16),
-          _buildCourtRow(venueName, slotTime, ''),
+          ...List.generate(
+            courtCount,
+            (index) => Padding(
+              padding: EdgeInsets.only(top: index == 0 ? 0 : 14),
+              child: _buildCourtRow(
+                'Court ${index + 1}',
+                '$activityType  |  $activityVariation',
+                slotTime,
+              ),
+            ),
+          ),
         ],
       ),
     );

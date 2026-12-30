@@ -27,30 +27,114 @@ class _PolicyDocumentScreenState extends State<PolicyDocumentScreen> {
   @override
   void initState() {
     super.initState();
+    final fallback = _fallbackPolicy;
+    if (fallback != null) {
+      _title = fallback['title'];
+      _body = fallback['body'];
+      _version = fallback['version'];
+      _isLoading = false;
+    }
     _loadPolicy();
   }
 
   Future<void> _loadPolicy() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = _body == null;
       _error = null;
     });
     try {
       final policy = await ActivApiClient.instance.getPolicy(widget.policyType);
       if (!mounted) return;
+      final nested = policy['policy'] ?? policy['document'];
+      final document = nested is Map<String, dynamic> ? nested : policy;
+      final rawBody = document['body'] ??
+          document['content'] ??
+          document['text'] ??
+          (nested is String ? nested : null);
+      final body = rawBody is List
+          ? rawBody.map((item) => item.toString()).join('\n')
+          : rawBody?.toString();
+      if (body == null || body.trim().isEmpty) {
+        final fallback = _fallbackPolicy;
+        if (fallback != null) {
+          setState(() {
+            _title = fallback['title'];
+            _body = fallback['body'];
+            _version = fallback['version'];
+            _error = null;
+            _isLoading = false;
+          });
+          return;
+        }
+        throw const FormatException('Policy content was empty.');
+      }
       setState(() {
-        _title = policy['title']?.toString();
-        _body = policy['body']?.toString();
-        _version = policy['version']?.toString();
+        _title = document['title']?.toString() ?? widget.appBarTitle;
+        _body = body;
+        _version = document['version']?.toString();
         _isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
+      final fallback = _fallbackPolicy;
+      if (fallback != null) {
+        setState(() {
+          _title = fallback['title'];
+          _body = fallback['body'];
+          _version = fallback['version'];
+          _error = null;
+          _isLoading = false;
+        });
+        return;
+      }
       setState(() {
         _error = 'Failed to load ${widget.appBarTitle.toLowerCase()}. Please try again.';
         _isLoading = false;
       });
     }
+  }
+
+  Map<String, String>? get _fallbackPolicy {
+    if (widget.policyType != 'privacy-policy') return null;
+    return {
+      'title': 'Privacy Policy',
+      'version': 'v1',
+      'body': [
+        'At ACTIV, we respect your privacy. This Privacy Policy explains how we collect, use, and protect your data.',
+        '',
+        '1. Information We Collect',
+        '- Personal Information: Name, email, phone number, Aadhaar/PAN (for verification).',
+        '- Venue Information: Venue name, address, operating hours, amenities, photos.',
+        '- Usage Data: Bookings, activity logs, preferences.',
+        '- Device Data: IP address, device type, browser/app version.',
+        '',
+        '2. How we use your information',
+        '- To onboard and verify partners.',
+        '- To manage bookings, payments, and notifications.',
+        '- To improve features and provide personalized experiences.',
+        '- To comply with legal obligations.',
+        '',
+        '3. Data Sharing',
+        '- Shared with payment providers, verification agencies, and analytics services.',
+        '- We do not sell your personal data to third parties.',
+        '',
+        '4. Cancellations & Refunds',
+        "- Customer cancellations and refunds will follow ACTIV's cancellation policy, available in the app.",
+        '- Partners must honor bookings unless canceled through the system.',
+        '',
+        '5. Data & Content',
+        '- By uploading photos, descriptions, or documents, partners grant ACTIV a non-exclusive license to display them within the platform.',
+        '- Misuse of the platform, fraudulent documents, or misleading information may result in suspension.',
+        '',
+        '6. Liability',
+        '- ACTIV acts as a technology platform and is not liable for injuries, damages, or disputes arising within venues.',
+        '- Partners must ensure adequate insurance coverage and legal compliance.',
+        '',
+        '7. Termination',
+        '- ACTIV reserves the right to suspend or terminate access if Terms are violated.',
+        '- Partners may request deACTIVation at any time via the app.',
+      ].join('\n'),
+    };
   }
 
   @override

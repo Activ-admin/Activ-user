@@ -39,11 +39,7 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
     final double collapsePercent =
         (shrinkOffset / (expandedHeight - collapsedHeight)).clamp(0.0, 1.0);
 
-    final Color? backgroundColor = Color.lerp(
-      AppColors.surface,
-      AppColors.background,
-      collapsePercent,
-    );
+    const Color backgroundColor = AppColors.background;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -56,6 +52,32 @@ class VenueSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
         padding: EdgeInsets.only(top: statusBarHeight),
         child: Stack(
           children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: expandedHeight,
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: 1 - collapsePercent,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(0, -1.05),
+                        radius: 1.35,
+                        colors: [
+                          AppColors.primary.withValues(alpha: 0.22),
+                          AppColors.primary.withValues(alpha: 0.15),
+                          AppColors.primary.withValues(alpha: 0.06),
+                          Colors.transparent,
+                        ],
+                        stops: const [0, 0.35, 0.68, 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
             // Expanded Content (Fades out as we scroll down)
             Positioned(
               top: 0,

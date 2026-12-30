@@ -11,6 +11,7 @@ class SelectWeekBottomSheet extends StatefulWidget {
   static Future<DateTime?> show(BuildContext context, {required DateTime initialDate}) {
     return showModalBottomSheet<DateTime>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.blackColor2,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -65,14 +66,17 @@ class _SelectWeekBottomSheetState extends State<SelectWeekBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16.0).copyWith(
-        bottom: MediaQuery.of(context).padding.bottom + 16,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom +
+        MediaQuery.of(context).padding.bottom;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 12),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.78,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -83,8 +87,10 @@ class _SelectWeekBottomSheetState extends State<SelectWeekBottomSheet> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          ..._weekStarts.asMap().entries.map((entry) {
+              const SizedBox(height: 8),
+              Expanded(
+                child: ListView(
+                  children: _weekStarts.asMap().entries.map((entry) {
             final idx = entry.key;
             final weekStart = entry.value;
             final isSelected = _isSameWeek(weekStart, _selectedDate);
@@ -155,8 +161,10 @@ class _SelectWeekBottomSheetState extends State<SelectWeekBottomSheet> {
                 ),
               ),
             );
-          }),
-          const SizedBox(height: 16),
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 12),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(context, _selectedDate);
@@ -169,9 +177,11 @@ class _SelectWeekBottomSheetState extends State<SelectWeekBottomSheet> {
                 borderRadius: BorderRadius.circular(24),
               ),
             ),
-            child: AppText.bold('Apply', color: AppColors.black, fontSize: 14),
+            child: AppText.bold('Submit', color: AppColors.black, fontSize: 14),
           ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }

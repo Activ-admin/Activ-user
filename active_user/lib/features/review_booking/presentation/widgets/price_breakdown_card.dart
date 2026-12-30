@@ -27,7 +27,7 @@ class PriceBreakdownCard extends StatelessWidget {
                 fontSize: 12,
               ),
               const SizedBox(height: 8),
-              _buildRow('Platform Fee (excl. GST)', breakdown.serviceFee),
+              _buildRow('Platform Fee', breakdown.serviceFee),
               const SizedBox(height: 8),
               _buildRow(
                 'You saved',

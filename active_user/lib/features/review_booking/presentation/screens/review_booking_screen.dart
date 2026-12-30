@@ -185,22 +185,78 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
     final state = ref.read(bookSlotControllerProvider);
     final venueId = state.venueId;
     if (venueId == null) return;
+    var venueRules = const <String>[];
+    var cancellationPolicy = '';
+    var faqs = const <String>[];
+
     try {
       final venue = await ActivApiClient.instance.getVenue(venueId);
-      if (!mounted) return;
-      setState(() {
-        _venueRules = (venue['rules'] as List? ?? [])
-            .whereType<String>()
-            .toList();
-        _cancellationPolicy = venue['cancellationPolicy']?.toString() ?? '';
-        _faqs = (venue['faqs'] as List? ?? [])
-            .whereType<Map>()
-            .map((item) => 'Q: ${item['question']}\nA: ${item['answer']}')
-            .toList();
-      });
-    } on ActivApiException {
-      // Venue policy content is optional.
+      venueRules = _formatRules(venue);
+      cancellationPolicy = venue['cancellationPolicy']?.toString() ?? '';
+      faqs = _formatFaqs(venue['faqs']);
+    } catch (_) {
+      // Load platform policy and FAQ content even if venue details fail.
     }
+
+    if (cancellationPolicy.trim().isEmpty) {
+      try {
+        final policy = await ActivApiClient.instance.getPolicy(
+          'cancellation-policy',
+        );
+        cancellationPolicy = policy['body']?.toString() ?? '';
+      } catch (_) {
+        // Keep the venue-provided value if public content is unavailable.
+      }
+    }
+    if (faqs.isEmpty) {
+      try {
+        faqs = _formatFaqs(await ActivApiClient.instance.getFaqs());
+      } catch (_) {
+        // Keep an empty FAQ list if public content is unavailable.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _venueRules = venueRules;
+      _cancellationPolicy = cancellationPolicy;
+      _faqs = faqs;
+    });
+  }
+
+  List<String> _formatFaqs(dynamic value) {
+    if (value is! List) return const [];
+    return value.whereType<Map>().map((item) {
+      final question = item['question']?.toString().trim() ?? '';
+      final answer = item['answer']?.toString().trim() ?? '';
+      if (question.isEmpty && answer.isEmpty) return '';
+      return [
+        if (question.isNotEmpty) 'Q: $question',
+        if (answer.isNotEmpty) 'A: $answer',
+      ].join('\n');
+    }).where((faq) => faq.isNotEmpty).toList();
+  }
+
+  List<String> _formatRules(Map<String, dynamic> venue) {
+    final profile = venue['partnerProfile'];
+    final rawRules = venue['rules'] ??
+        venue['venueRules'] ??
+        venue['houseRules'] ??
+        (profile is Map
+            ? profile['rules'] ?? profile['venueRules'] ?? profile['houseRules']
+            : null);
+    if (rawRules is String && rawRules.trim().isNotEmpty) {
+      return [rawRules.trim()];
+    }
+    if (rawRules is! List) return const [];
+    return rawRules.map((rule) {
+      if (rule is String) return rule.trim();
+      if (rule is Map) {
+        return (rule['text'] ?? rule['rule'] ?? rule['title'] ?? '')
+            .toString()
+            .trim();
+      }
+      return '';
+    }).where((rule) => rule.isNotEmpty).toList();
   }
 
   Future<void> _loadPaymentProfile() async {
@@ -649,7 +705,10 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
         ? Map<String, dynamic>.from(gst['customerPlatformFee'] as Map)
         : const <String, dynamic>{};
     final gstAvailable =
-        gst['enabled'] == true && customerPlatformFeeGst['totalPaise'] is num;
+        (gst['enabled'] == true ||
+            gst['enabled']?.toString().toLowerCase() == 'true') &&
+        (customerPlatformFeeGst['totalPaise'] != null ||
+            customerPlatformFeeGst['amountPaise'] != null);
     final breakdown = PriceBreakdownUiModel(
       slotPrice: _toNum(_quote['subtotal']) / 100,
       serviceFee: customerPlatformFee['amountPaise'] is num
@@ -658,7 +717,11 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
       discount: discount,
       gstPercentage: gstAvailable ? _toNum(gst['rateBps']) / 100 : 0,
       gstAmount: gstAvailable
-          ? _toNum(customerPlatformFeeGst['totalPaise']) / 100
+          ? _toNum(
+                  customerPlatformFeeGst['totalPaise'] ??
+                      customerPlatformFeeGst['amountPaise'],
+                ) /
+                100
           : 0,
       totalAmount: _toNum(_quote['total']) > 0
           ? _toNum(_quote['total']) / 100

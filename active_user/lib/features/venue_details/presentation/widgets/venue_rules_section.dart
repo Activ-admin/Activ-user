@@ -33,7 +33,6 @@ class VenueRulesSection extends StatelessWidget {
                   rule,
                   color: AppColors.greyBorder,
                   fontSize: 16,
-                  maxLines: 3,
                 ),
               ),
             ],

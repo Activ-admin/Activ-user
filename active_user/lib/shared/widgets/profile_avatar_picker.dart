@@ -1,5 +1,6 @@
-import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:activ_user_app/core/constants/app_colors.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/utils/profile_image_helper.dart';
@@ -21,7 +22,7 @@ class ProfileAvatarPicker extends StatefulWidget {
 }
 
 class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
-  File? _selectedImage;
+  Uint8List? _selectedImageBytes;
   String? _savedBase64;
   final ImagePicker _picker = ImagePicker();
 
@@ -31,8 +32,8 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
     _savedBase64 = SharedPrefService.profilePhotoBase64;
   }
 
-  Future<void> _pickImage(ImageSource source) async {
-    Navigator.pop(context);
+  Future<void> _pickImage(ImageSource source, BuildContext sheetContext) async {
+    Navigator.pop(sheetContext);
 
     final XFile? image = await _picker.pickImage(
       source: source,
@@ -42,41 +43,76 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
     );
 
     if (image == null) return;
+    if (!mounted) return;
 
-    final CroppedFile? croppedImage = await ImageCropper().cropImage(
-      sourcePath: image.path,
-      maxWidth: 512,
-      maxHeight: 512,
-      compressFormat: ImageCompressFormat.jpg,
-      compressQuality: 85,
-      uiSettings: [
-        AndroidUiSettings(
-          toolbarTitle: 'Crop Photo',
-          toolbarColor: const Color(0xFF1A1A1A),
-          toolbarWidgetColor: Colors.white,
-          backgroundColor: const Color(0xFF1A1A1A),
-          initAspectRatio: CropAspectRatioPreset.square,
-          lockAspectRatio: true,
-          hideBottomControls: true,
-          cropStyle: CropStyle.circle,
-        ),
-        IOSUiSettings(
-          title: 'Crop Photo',
-          cropStyle: CropStyle.circle,
-          aspectRatioLockEnabled: true,
-          resetButtonHidden: true,
-        ),
-      ],
-    );
+    // image_cropper's web dialog needs a localized BuildContext, which isn't
+    // reliably available from this picker in the current web route tree. The
+    // picker already limits dimensions and quality, so save its bytes directly
+    // on web and keep native cropping on Android/iOS.
+    if (kIsWeb) {
+      try {
+        final bytes = await image.readAsBytes();
+        if (!mounted) return;
+        final encoded = base64Encode(bytes);
+        setState(() {
+          _selectedImageBytes = bytes;
+          _savedBase64 = encoded;
+        });
+        widget.onImageChanged?.call(encoded);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Unable to load image: $error')),
+          );
+        }
+      }
+      return;
+    }
+
+    CroppedFile? croppedImage;
+    try {
+      croppedImage = await ImageCropper().cropImage(
+        sourcePath: image.path,
+        maxWidth: 512,
+        maxHeight: 512,
+        compressFormat: ImageCompressFormat.jpg,
+        compressQuality: 85,
+        uiSettings: [
+          AndroidUiSettings(
+            toolbarTitle: 'Crop Photo',
+            toolbarColor: const Color(0xFF1A1A1A),
+            toolbarWidgetColor: Colors.white,
+            backgroundColor: const Color(0xFF1A1A1A),
+            initAspectRatio: CropAspectRatioPreset.square,
+            lockAspectRatio: true,
+            hideBottomControls: true,
+            cropStyle: CropStyle.circle,
+          ),
+          IOSUiSettings(
+            title: 'Crop Photo',
+            cropStyle: CropStyle.circle,
+            aspectRatioLockEnabled: true,
+            resetButtonHidden: true,
+          ),
+        ],
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to crop image: $error')),
+        );
+      }
+      return;
+    }
 
     if (croppedImage == null) return;
 
-    final bytes = await File(croppedImage.path).readAsBytes();
+    final bytes = await croppedImage.readAsBytes();
     final base64 = base64Encode(bytes);
 
     if (!mounted) return;
     setState(() {
-      _selectedImage = File(croppedImage.path);
+      _selectedImageBytes = bytes;
       _savedBase64 = base64;
     });
 
@@ -87,7 +123,7 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
     Navigator.pop(context);
 
     setState(() {
-      _selectedImage = null;
+      _selectedImageBytes = null;
       _savedBase64 = null;
     });
 
@@ -101,7 +137,7 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) {
+      builder: (sheetContext) {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -111,14 +147,14 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
                 _sheetItem(
                   icon: Icons.camera_alt_outlined,
                   title: 'Take Photo',
-                  onTap: () => _pickImage(ImageSource.camera),
+                  onTap: () => _pickImage(ImageSource.camera, sheetContext),
                 ),
                 _sheetItem(
                   icon: Icons.photo_library_outlined,
                   title: 'Choose from Gallery',
-                  onTap: () => _pickImage(ImageSource.gallery),
+                  onTap: () => _pickImage(ImageSource.gallery, sheetContext),
                 ),
-                if (_selectedImage != null || _savedBase64 != null)
+                if (_selectedImageBytes != null || _savedBase64 != null)
                   _sheetItem(
                     icon: Icons.delete_outline,
                     title: 'Remove Photo',
@@ -155,10 +191,10 @@ class _ProfileAvatarPickerState extends State<ProfileAvatarPicker> {
           CircleAvatar(
             radius: widget.size / 2,
             backgroundColor: AppColors.lightGrey,
-            backgroundImage: _selectedImage != null
-                ? FileImage(_selectedImage!)
+            backgroundImage: _selectedImageBytes != null
+                ? MemoryImage(_selectedImageBytes!)
                 : getProfileImageProvider(_savedBase64),
-            child: _selectedImage == null && getProfileImageProvider(_savedBase64) == null
+            child: _selectedImageBytes == null && getProfileImageProvider(_savedBase64) == null
                 ? AppSvg(
                     AppAssets.navProfile,
                     width: 70,

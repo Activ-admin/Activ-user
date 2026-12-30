@@ -94,13 +94,20 @@ class _BookingsScreenState extends State<BookingsScreen> {
         'time': startsAt == null || endsAt == null
             ? ''
             : '${formatIndiaTime(startsAt, 'h:mm a')} - ${formatIndiaTime(endsAt, 'h:mm a')}',
-        'status': _displayStatus(booking['status']),
+        'status': _displayStatus(
+          booking['status'],
+          rescheduleCount: booking['rescheduleCount'],
+        ),
       };
     }).toList();
   }
 
-  String _displayStatus(dynamic value) {
+  String _displayStatus(dynamic value, {dynamic rescheduleCount}) {
+    final count = num.tryParse('$rescheduleCount') ?? 0;
+    if (count > 0) return 'Rescheduled | Upcoming';
     switch ('$value'.toUpperCase()) {
+      case 'RESCHEDULED':
+        return 'Rescheduled | Upcoming';
       case 'CONFIRMED':
         return 'Upcoming';
       case 'COMPLETED':
