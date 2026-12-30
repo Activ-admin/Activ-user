@@ -13,6 +13,7 @@ class SelectedLocation {
   final double longitude;
   final String? placeId;
   final String? cityCode;
+  final DateTime? detectedAt;
 
   const SelectedLocation({
     required this.displayName,
@@ -29,6 +30,7 @@ class SelectedLocation {
     this.postalCode,
     this.placeId,
     this.cityCode,
+    this.detectedAt,
   });
 
   String get headerLabel {
@@ -60,6 +62,7 @@ class SelectedLocation {
     'longitude': longitude,
     'placeId': placeId,
     'cityCode': cityCode,
+    'detectedAt': detectedAt?.toUtc().toIso8601String(),
   };
 
   factory SelectedLocation.fromJson(Map<String, dynamic> json) {
@@ -83,6 +86,9 @@ class SelectedLocation {
       longitude: longitude,
       placeId: json['placeId']?.toString(),
       cityCode: json['cityCode']?.toString(),
+      detectedAt: DateTime.tryParse(
+        json['detectedAt']?.toString() ?? '',
+      )?.toUtc(),
     );
   }
 }

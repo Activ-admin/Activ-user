@@ -23,6 +23,7 @@ import {
   AppliedFinancialPolicy,
   buildFinancialQuote,
   FinancialPolicyService,
+  mergePartnerTaxProfile,
 } from "./financial-policy.service";
 import { calculateDynamicSubtotal } from "./booking-pricing";
 import {
@@ -705,6 +706,7 @@ export class BookingService {
                       partnerProfile: {
                         select: { id: true, city: true, state: true },
                       },
+                      partner: { include: { businessProfile: true } },
                     },
                   },
                   activity: {
@@ -778,6 +780,19 @@ export class BookingService {
             throw new ConflictException("Selected slot is no longer available");
 
           const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+          const gstConfig = this.financialPolicies.gstConfigForTransaction
+            ? await this.financialPolicies.gstConfigForTransaction(
+                tx,
+                userId,
+                mergePartnerTaxProfile(
+                  slot.facility.venue.partner?.businessProfile,
+                  slot.facility.venue.partnerProfile,
+                ),
+              )
+            : ((this.financialPolicies as any).gstConfig?.() ?? {
+                enabled: false,
+                jurisdiction: "INTRA_STATE",
+              });
           const policies = await timePerfStage(
             "booking.financialPolicies.resolve",
             () =>
@@ -809,10 +824,7 @@ export class BookingService {
                 policies.customerPlatformFee,
                 "UNCLASSIFIED",
                 null,
-                (this.financialPolicies as any).gstConfig?.() ?? {
-                  enabled: false,
-                  jurisdiction: "INTRA_STATE",
-                },
+                gstConfig,
               ),
               allocations: {
                 create: {
@@ -877,7 +889,12 @@ export class BookingService {
             include: {
               facility: {
                 include: {
-                  venue: { include: { partnerProfile: true } },
+                  venue: {
+                    include: {
+                      partnerProfile: true,
+                      partner: { include: { businessProfile: true } },
+                    },
+                  },
                   activity: { include: { venueActivities: true } },
                 },
               },
@@ -1106,6 +1123,19 @@ export class BookingService {
                 facility.activityId,
               ),
           );
+          const gstConfig = this.financialPolicies.gstConfigForTransaction
+            ? await this.financialPolicies.gstConfigForTransaction(
+                tx,
+                userId,
+                mergePartnerTaxProfile(
+                  facility.venue.partner?.businessProfile,
+                  facility.venue.partnerProfile,
+                ),
+              )
+            : ((this.financialPolicies as any).gstConfig?.() ?? {
+                enabled: false,
+                jurisdiction: "INTRA_STATE",
+              });
           const attempt = await tx.bookingAttempt.create({
             data: {
               userId,
@@ -1127,10 +1157,7 @@ export class BookingService {
                 policies.customerPlatformFee,
                 "UNCLASSIFIED",
                 null,
-                (this.financialPolicies as any).gstConfig?.() ?? {
-                  enabled: false,
-                  jurisdiction: "INTRA_STATE",
-                },
+                gstConfig,
               ),
               allocations: {
                 create: slots.map((slot, sortOrder) => ({
@@ -1960,118 +1987,120 @@ export class BookingService {
     };
     adminCancellation?: boolean;
   }): Promise<any> {
-    const {
-      bookingId,
-      actorId,
-      ownerUserId,
-      idempotencyKey,
-      reason,
-      options,
-    } = input;
+    const { bookingId, actorId, ownerUserId, idempotencyKey, reason, options } =
+      input;
     const transactionStartedAt = performance.now();
-    const result = await this.prisma.$transaction(async (tx) => {
-      recordPerfStage(
-        "cancellation.transactionAcquisition",
-        performance.now() - transactionStartedAt,
-      );
-      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
-      const booking = await tx.booking.findFirst({
-        where: { id: bookingId, ...(ownerUserId ? { userId: ownerUserId } : {}) },
-        include: {
-          slot: true,
-          payments: true,
-          refunds: true,
-          attempt: true,
-          allocations: true,
-        },
-      });
-      if (!booking) throw new NotFoundException("Booking not found");
-      if (booking.status === BookingStatus.CANCELLED)
-        return this.cancellationResult(booking, null, "ALREADY_CANCELLED");
-      if (booking.status !== BookingStatus.CONFIRMED) {
-        throw new ConflictException(
-          booking.status === BookingStatus.PENDING_PAYMENT
-            ? "Unpaid booking must use booking-attempt release"
-            : "Booking cannot be cancelled in its current state",
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        recordPerfStage(
+          "cancellation.transactionAcquisition",
+          performance.now() - transactionStartedAt,
         );
-      }
-      const now = new Date();
-      const eligibility = timeSyncPerfStage(
-        "cancellation.policyCalculation",
-        () => cancellationEligibility(booking.startsAt, now),
-      );
-      if (!eligibility.cancellationAllowed)
-        throw new ConflictException("Booking cancellation is closed");
-      const payment = booking.payments.find(
-        (item) => item.status === "CAPTURED",
-      );
-      if (!payment)
-        throw new ConflictException(
-          "Only confirmed paid bookings can be cancelled",
+        await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+        const booking = await tx.booking.findFirst({
+          where: {
+            id: bookingId,
+            ...(ownerUserId ? { userId: ownerUserId } : {}),
+          },
+          include: {
+            slot: true,
+            payments: true,
+            refunds: true,
+            attempt: true,
+            allocations: true,
+          },
+        });
+        if (!booking) throw new NotFoundException("Booking not found");
+        if (booking.status === BookingStatus.CANCELLED)
+          return this.cancellationResult(booking, null, "ALREADY_CANCELLED");
+        if (booking.status !== BookingStatus.CONFIRMED) {
+          throw new ConflictException(
+            booking.status === BookingStatus.PENDING_PAYMENT
+              ? "Unpaid booking must use booking-attempt release"
+              : "Booking cannot be cancelled in its current state",
+          );
+        }
+        const now = new Date();
+        const eligibility = timeSyncPerfStage(
+          "cancellation.policyCalculation",
+          () => cancellationEligibility(booking.startsAt, now),
         );
-      await timePerfStage(
-        "cancellation.bookingFinanceAdvisoryLock",
-        async () => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking-finance:${booking.id}`}))`;
-        },
-      );
-      await timePerfStage("cancellation.paymentRefundLocks", async () => {
-        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id}::uuid FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM refunds WHERE payment_id = ${payment.id}::uuid FOR UPDATE`;
-      });
-      const previousRefundAmountPaise = booking.refunds
-        .filter((refund) => refund.status !== "FAILED")
-        .reduce((sum, refund) => sum + refund.amountPaise, 0n);
-      if (previousRefundAmountPaise > 0n)
-        throw new ConflictException(
-          "A refund is already tracked for this booking",
+        if (!eligibility.cancellationAllowed)
+          throw new ConflictException("Booking cancellation is closed");
+        const payment = booking.payments.find(
+          (item) => item.status === "CAPTURED",
         );
-      const breakdown = timeSyncPerfStage(
-        "cancellation.refundPolicyCalculation",
-        () =>
-          frozenRefundBreakdown({
-            snapshot: booking.financialSnapshot,
-            bookingSubtotalPaise: booking.subtotalPaise,
-            bookingDiscountPaise: booking.discountPaise,
-            capturedAmountPaise: payment.amountPaise,
-            previousRefundAmountPaise,
-            refundEligible: eligibility.refundEligible,
-            paymentSource: payment.provider,
-          }),
-      );
-      await tx.$queryRaw`
+        if (!payment)
+          throw new ConflictException(
+            "Only confirmed paid bookings can be cancelled",
+          );
+        await timePerfStage(
+          "cancellation.bookingFinanceAdvisoryLock",
+          async () => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking-finance:${booking.id}`}))`;
+          },
+        );
+        await timePerfStage("cancellation.paymentRefundLocks", async () => {
+          await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM refunds WHERE payment_id = ${payment.id}::uuid FOR UPDATE`;
+        });
+        const previousRefundAmountPaise = booking.refunds
+          .filter((refund) => refund.status !== "FAILED")
+          .reduce((sum, refund) => sum + refund.amountPaise, 0n);
+        if (previousRefundAmountPaise > 0n)
+          throw new ConflictException(
+            "A refund is already tracked for this booking",
+          );
+        const breakdown = timeSyncPerfStage(
+          "cancellation.refundPolicyCalculation",
+          () =>
+            frozenRefundBreakdown({
+              snapshot: booking.financialSnapshot,
+              bookingSubtotalPaise: booking.subtotalPaise,
+              bookingDiscountPaise: booking.discountPaise,
+              capturedAmountPaise: payment.amountPaise,
+              previousRefundAmountPaise,
+              refundEligible: eligibility.refundEligible,
+              paymentSource: payment.provider,
+            }),
+        );
+        await tx.$queryRaw`
         SELECT id FROM financial_journal_entries
         WHERE booking_id = ${booking.id}::uuid
         ORDER BY created_at, id
         FOR UPDATE
       `;
-      const settlementRows = await timePerfStage(
-        "cancellation.settlementPayoutLocks",
-        async () => {
-          const rows = await tx.$queryRaw<
-            Array<{ allocation_id: string; batch_id: string; batch_status: string }>
-          >`
+        const settlementRows = await timePerfStage(
+          "cancellation.settlementPayoutLocks",
+          async () => {
+            const rows = await tx.$queryRaw<
+              Array<{
+                allocation_id: string;
+                batch_id: string;
+                batch_status: string;
+              }>
+            >`
             SELECT allocation.id allocation_id, batch.id batch_id, batch.status batch_status
             FROM settlement_allocations allocation
             JOIN settlement_batches batch ON batch.id = allocation.batch_id
             WHERE allocation.booking_id = ${booking.id}::uuid
             FOR UPDATE OF allocation, batch
           `;
-          if (rows.length && breakdown.refundableAmountPaise > 0n)
-            throw new ConflictException(
-              "Cancellation requires settlement review after partner allocation",
-            );
-          await tx.$queryRaw`
+            if (rows.length && breakdown.refundableAmountPaise > 0n)
+              throw new ConflictException(
+                "Cancellation requires settlement review after partner allocation",
+              );
+            await tx.$queryRaw`
             SELECT attempt.id FROM payout_attempts attempt
             JOIN settlement_allocations allocation ON allocation.batch_id = attempt.batch_id
             WHERE allocation.booking_id = ${booking.id}::uuid
             FOR UPDATE OF attempt
           `;
-          return rows;
-        },
-      );
-      if (eligibility.refundEligible && breakdown.netSlotAmountPaise === 0n) {
-        await tx.$executeRaw`
+            return rows;
+          },
+        );
+        if (eligibility.refundEligible && breakdown.netSlotAmountPaise === 0n) {
+          await tx.$executeRaw`
           INSERT INTO financial_exceptions
             (id, exception_key, category, severity, entity_type, entity_id, details)
           VALUES (
@@ -2088,136 +2117,148 @@ export class BookingService {
           ON CONFLICT (exception_key) DO UPDATE SET
             details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL
         `;
-      }
-      if (
-        options.previewRefundEligible === true &&
-        !eligibility.refundEligible &&
-        !options.acceptChangedOutcome
-      )
-        throw new ConflictException(
-          "Cancellation outcome changed; acknowledge the no-refund outcome",
-        );
-      const capacityAllocations = booking.allocations.length
-        ? booking.allocations
-        : [
-            {
-              slotId: booking.slotId,
-              inventoryQuantity: booking.attempt?.quantity ?? 1,
-            },
-          ];
-      const lockIds = capacityAllocations.map((item) => item.slotId).sort();
-      await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
-      if (booking.status === BookingStatus.CONFIRMED)
-        await timePerfStage("cancellation.slotCapacityRestoration", async () => {
-          for (const allocation of capacityAllocations)
-            await tx.slot.update({
-              where: { id: allocation.slotId },
-              data: {
-                bookedQuantity: { decrement: allocation.inventoryQuantity },
+        }
+        if (
+          options.previewRefundEligible === true &&
+          !eligibility.refundEligible &&
+          !options.acceptChangedOutcome
+        )
+          throw new ConflictException(
+            "Cancellation outcome changed; acknowledge the no-refund outcome",
+          );
+        const capacityAllocations = booking.allocations.length
+          ? booking.allocations
+          : [
+              {
+                slotId: booking.slotId,
+                inventoryQuantity: booking.attempt?.quantity ?? 1,
               },
-            });
-        });
-      const updated = await tx.booking.update({
-        where: { id: booking.id },
-        data: {
-          status: BookingStatus.CANCELLED,
-          events: {
-            create: {
-              fromStatus: String(booking.status),
-              toStatus: BookingStatus.CANCELLED,
-                actorId,
-              metadata: {
-                reason: reason ?? null,
-                idempotencyKey,
-                ...(input.adminCancellation ? { adminCancel: true } : {}),
-                cancellation: this.serializeRefundBreakdown(
-                  breakdown,
-                  eligibility,
-                  booking.startsAt,
-                ),
-              },
+            ];
+        const lockIds = capacityAllocations.map((item) => item.slotId).sort();
+        await tx.$queryRaw`SELECT id FROM slots WHERE id IN (${Prisma.join(lockIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
+        if (booking.status === BookingStatus.CONFIRMED)
+          await timePerfStage(
+            "cancellation.slotCapacityRestoration",
+            async () => {
+              for (const allocation of capacityAllocations)
+                await tx.slot.update({
+                  where: { id: allocation.slotId },
+                  data: {
+                    bookedQuantity: { decrement: allocation.inventoryQuantity },
+                  },
+                });
             },
-          },
-          ...(booking.attempt && booking.attempt.status === AttemptStatus.HELD
-            ? { attempt: { update: { status: AttemptStatus.RELEASED } } }
-            : {}),
-        },
-        select: { id: true, publicCode: true, status: true },
-      });
-      let refund: { amountPaise: string; status: string } | null = null;
-      if (breakdown.refundableAmountPaise > 0n)
-        await timePerfStage("cancellation.refundCreation", async () => {
-          const record = await tx.refund.create({
-            data: {
-              bookingId: booking.id,
-              paymentId: payment.id,
-              amountPaise: breakdown.refundableAmountPaise,
-            },
-          });
-          await tx.payment.update({
-            where: { id: payment.id },
-            data: { status: "REFUND_PENDING" },
-          });
-          refund = {
-            amountPaise: breakdown.refundableAmountPaise.toString(),
-            status: record.status,
-          };
-        });
-      await timePerfStage("cancellation.notificationOutboxCreation", async () => {
-        await tx.outboxEvent.create({
+          );
+        const updated = await tx.booking.update({
+          where: { id: booking.id },
           data: {
-            type: "BOOKING_CANCELLED",
-            aggregateId: booking.id,
-            payload: {
-              bookingId: booking.id,
-              userId: booking.userId,
-              refundableAmountPaise: breakdown.refundableAmountPaise.toString(),
-              refundStatus: refund?.status ?? "NOT_APPLICABLE",
+            status: BookingStatus.CANCELLED,
+            events: {
+              create: {
+                fromStatus: String(booking.status),
+                toStatus: BookingStatus.CANCELLED,
+                actorId,
+                metadata: {
+                  reason: reason ?? null,
+                  idempotencyKey,
+                  ...(input.adminCancellation ? { adminCancel: true } : {}),
+                  cancellation: this.serializeRefundBreakdown(
+                    breakdown,
+                    eligibility,
+                    booking.startsAt,
+                  ),
+                },
+              },
             },
+            ...(booking.attempt && booking.attempt.status === AttemptStatus.HELD
+              ? { attempt: { update: { status: AttemptStatus.RELEASED } } }
+              : {}),
           },
+          select: { id: true, publicCode: true, status: true },
         });
-      });
-      if (eligibility.refundEligible) {
-        await timePerfStage(
-          "cancellation.adjustmentEventCreation",
-          async () => {
-            await tx.financialEvent.create({
+        let refund: { amountPaise: string; status: string } | null = null;
+        if (breakdown.refundableAmountPaise > 0n)
+          await timePerfStage("cancellation.refundCreation", async () => {
+            const record = await tx.refund.create({
               data: {
-                id: randomUUID(),
-                sourceEventKey: `cancellation-adjustment:${booking.id}`,
-                eventType: "CANCELLATION_ADJUSTMENT",
-                paymentId: payment.id,
                 bookingId: booking.id,
-                occurredAt: now,
+                paymentId: payment.id,
+                amountPaise: breakdown.refundableAmountPaise,
+              },
+            });
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: { status: "REFUND_PENDING" },
+            });
+            refund = {
+              amountPaise: breakdown.refundableAmountPaise.toString(),
+              status: record.status,
+            };
+          });
+        await timePerfStage(
+          "cancellation.notificationOutboxCreation",
+          async () => {
+            await tx.outboxEvent.create({
+              data: {
+                type: "BOOKING_CANCELLED",
+                aggregateId: booking.id,
+                payload: {
+                  bookingId: booking.id,
+                  userId: booking.userId,
+                  refundableAmountPaise:
+                    breakdown.refundableAmountPaise.toString(),
+                  refundStatus: refund?.status ?? "NOT_APPLICABLE",
+                },
               },
             });
           },
         );
-      }
-      await timePerfStage("cancellation.financialWorkerScheduling", async () => {
-        if (refund)
-          await tx.$executeRaw`
+        if (eligibility.refundEligible) {
+          await timePerfStage(
+            "cancellation.adjustmentEventCreation",
+            async () => {
+              await tx.financialEvent.create({
+                data: {
+                  id: randomUUID(),
+                  sourceEventKey: `cancellation-adjustment:${booking.id}`,
+                  eventType: "CANCELLATION_ADJUSTMENT",
+                  paymentId: payment.id,
+                  bookingId: booking.id,
+                  occurredAt: now,
+                },
+              });
+            },
+          );
+        }
+        await timePerfStage(
+          "cancellation.financialWorkerScheduling",
+          async () => {
+            if (refund)
+              await tx.$executeRaw`
             UPDATE financial_worker_jobs
             SET next_run_at = LEAST(next_run_at, now())
             WHERE job_key = 'refund-processing'
           `;
-        if (eligibility.refundEligible)
-          await tx.$executeRaw`
+            if (eligibility.refundEligible)
+              await tx.$executeRaw`
             UPDATE financial_worker_jobs
             SET next_run_at = LEAST(next_run_at, now())
             WHERE job_key = 'financial-ledger-posting'
           `;
-      });
-      return {
-        booking: updated,
-        refund,
-        cancellation: this.serializeRefundBreakdown(
-          breakdown,
-          eligibility,
-          booking.startsAt,
-        ),
-      };
-    }, { maxWait: 5_000, timeout: 15_000 });
+          },
+        );
+        return {
+          booking: updated,
+          refund,
+          cancellation: this.serializeRefundBreakdown(
+            breakdown,
+            eligibility,
+            booking.startsAt,
+          ),
+        };
+      },
+      { maxWait: 5_000, timeout: 15_000 },
+    );
     recordPerfStage(
       "cancellation.transactionCommit",
       performance.now() - transactionStartedAt,
@@ -2407,6 +2448,12 @@ export class BookingService {
                 .supplierTaxProfileVersion,
               recipientTaxClassification: (frozen as any).gst
                 .recipientTaxClassification,
+              customerBillingStateCode: (frozen as any).gst
+                .customerBillingStateCode,
+              partnerBillingStateCode: (frozen as any).gst
+                .partnerBillingStateCode,
+              partnerGstin: (frozen as any).gst.partnerGstin,
+              partnerGstinVerified: (frozen as any).gst.partnerGstinVerified,
             }
           : ((this.financialPolicies as any).gstConfig?.() ?? {
               enabled: false,

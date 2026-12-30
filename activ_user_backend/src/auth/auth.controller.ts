@@ -61,6 +61,27 @@ class UpdateProfileDto {
   preferences?: Prisma.InputJsonValue;
 }
 
+class UpdateBillingProfileDto {
+  @IsString()
+  @Matches(/^(0[1-9]|[12][0-9]|3[0-8]|97|99)$/)
+  billingStateCode!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  billingStateSource?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  billingStateConfirmationStatus?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  billingStateDetectedAt?: string;
+}
+
 @Controller()
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
@@ -99,6 +120,19 @@ export class AuthController {
     @Body() dto: UpdateProfileDto,
   ) {
     return this.auth.updateProfile(user.id, dto);
+  }
+
+  @Patch("me/billing-profile")
+  @UseGuards(JwtAuthGuard)
+  updateBillingProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateBillingProfileDto,
+  ) {
+    return this.auth.updateBillingProfile(user.id, dto.billingStateCode, {
+      source: dto.billingStateSource,
+      confirmationStatus: dto.billingStateConfirmationStatus,
+      detectedAt: dto.billingStateDetectedAt,
+    });
   }
 
   @Delete("me")

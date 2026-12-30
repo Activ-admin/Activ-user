@@ -8,6 +8,7 @@ import 'package:activ_user_app/routes/route_generator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:activ_user_app/core/config/env_config.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -28,6 +29,9 @@ void main() async {
   await SharedPrefService.init();
   PushService.instance.onNotificationTap = _handleNotificationTap;
   await PushService.instance.init();
+  if (SharedPrefService.isLoggedIn) {
+    await CustomerLocationBillingService.instance.refreshIfStale();
+  }
   runApp(const ProviderScope(child: MyApp()));
 }
 

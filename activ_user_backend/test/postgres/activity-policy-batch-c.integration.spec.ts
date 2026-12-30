@@ -9,16 +9,17 @@ const describePostgres = process.env.ACTIV_PG_TEST_MARKER ? describe : describe.
 
 describePostgres("Batch C activity policy acceptance M-P", () => {
   let prisma: PrismaService;
-  beforeAll(async () => { const url = new URL(process.env.ACTIV_PG_TEST_URL ?? ""); if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test") throw new Error("Isolated test database required"); prisma = new PrismaService({ datasources: { db: { url: url.toString() } } }); await prisma.$connect(); });
+  beforeAll(async () => { const url = new URL(process.env.ACTIV_PG_TEST_URL ?? ""); if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}`) throw new Error("Isolated test database required"); prisma = new PrismaService({ datasources: { db: { url: url.toString() } } }); await prisma.$connect(); });
   afterAll(async () => prisma?.$disconnect());
 
   async function fixture(mode: "resource" | "participant" = "resource") {
     const suffix = randomUUID();
     const partner = await prisma.partner.create({ data: { legalName: `Batch C partner ${suffix}`, status: "ACTIVE" } });
+    await prisma.partnerBusinessProfile.create({ data: { partnerId: partner.id, businessName: `Batch C business ${suffix}`, state: "33", kycStatus: "APPROVED" } });
     const venue = await prisma.venue.create({ data: { partnerId: partner.id, name: `Batch C venue ${suffix}`, cityCode: `batch-c-${suffix}`, latitude: 1, longitude: 1, status: "PUBLISHED", policyVersion: "batch-c" } });
     const activity = await prisma.activity.create({ data: { sportCode: `BC-${suffix}`, name: `Batch C activity ${suffix}`, status: "PUBLISHED" } });
     await prisma.venueActivity.create({ data: { venueId: venue.id, activityId: activity.id, status: "APPROVED" } });
-    const user = await prisma.user.create({ data: { phoneE164: `+917${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "7") }` } });
+    const user = await prisma.user.create({ data: { phoneE164: `+917${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "7") }`, preferences: { billingStateCode: "33" } } });
     const facility = await prisma.facility.create({ data: { venueId: venue.id, activityId: activity.id, name: "Batch C facility", capacity: mode === "participant" ? 8 : 1 } });
     const category = await prisma.partnerServiceCategory.create({ data: { slug: `bc-${suffix}`, name: `Batch C ${suffix}`, status: "APPROVED" } });
     const service = await prisma.partnerVenueService.create({ data: {

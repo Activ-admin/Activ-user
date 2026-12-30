@@ -276,6 +276,11 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         num.tryParse('${booking?['resourceQuantity']}') ?? 1;
     final amountPaise =
         paymentMap?['amountPaise'] ?? booking?['totalPaise'] ?? 0;
+    final snapshot =
+        (booking?['financialSnapshot'] as Map<String, dynamic>?) ?? {};
+    final gst = (snapshot['gst'] as Map<String, dynamic>?) ?? {};
+    final customerGst =
+        (gst['customerPlatformFee'] as Map<String, dynamic>?) ?? {};
 
     if (_error != null && booking == null) {
       return AppBackground(
@@ -460,6 +465,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   phoneNo: _formatPhoneLabel(assistantPhone),
                   onGetDirection: _openDirections,
                 ),
+
+                if (gst['enabled'] == true && customerGst['totalPaise'] != null)
+                  _FrozenTaxBreakdown(gst: customerGst),
 
                 const SizedBox(height: 24),
 
@@ -689,5 +697,49 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         .toList();
     if (parts.isEmpty) return 'AC';
     return parts.map((part) => part[0].toUpperCase()).join();
+  }
+}
+
+class _FrozenTaxBreakdown extends StatelessWidget {
+  final Map<String, dynamic> gst;
+  const _FrozenTaxBreakdown({required this.gst});
+
+  String _money(dynamic paise) {
+    final value = (num.tryParse('$paise') ?? 0) / 100;
+    return '₹${value.toStringAsFixed(2)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <MapEntry<String, dynamic>>[
+      if ((num.tryParse('${gst['cgstPaise']}') ?? 0) > 0)
+        MapEntry('CGST', gst['cgstPaise']),
+      if ((num.tryParse('${gst['sgstPaise']}') ?? 0) > 0)
+        MapEntry('SGST', gst['sgstPaise']),
+      if ((num.tryParse('${gst['igstPaise']}') ?? 0) > 0)
+        MapEntry('IGST', gst['igstPaise']),
+      if ((num.tryParse('${gst['utgstPaise']}') ?? 0) > 0)
+        MapEntry('UTGST', gst['utgstPaise']),
+    ];
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppText.bold('GST (frozen at booking)', color: AppColors.greyBorder),
+          const SizedBox(height: 8),
+          for (final row in rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  AppText(row.key, color: AppColors.greyBorder),
+                  AppText(_money(row.value), color: AppColors.textPrimary),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

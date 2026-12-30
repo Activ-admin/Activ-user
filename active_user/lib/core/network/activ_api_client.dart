@@ -8,14 +8,14 @@ import 'package:activ_user_app/core/network/mock_activ_data.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
 class ActivApiException implements Exception {
   final String message;
   final int statusCode;
+  final String? code;
 
-  const ActivApiException(this.message, this.statusCode);
+  const ActivApiException(this.message, this.statusCode, [this.code]);
 
   @override
   String toString() => message;
@@ -46,7 +46,7 @@ class ActivApiClient {
   Map<String, dynamic>? _profileCache;
   DateTime? _profileFetchedAt;
 
-  String get _baseUrl => normalizeApiBaseUrl(dotenv.env['API_BASE_URL']);
+  String get _baseUrl => normalizeApiBaseUrl(EnvConfig.apiBaseUrl);
   bool get _useMockAppData => EnvConfig.useMockAppData;
 
   Future<Map<String, dynamic>> requestOtp(String phone) async {
@@ -119,6 +119,30 @@ class ActivApiClient {
       ),
     );
     await _storeAuthenticatedUserId(profile);
+    _profileCache = Map<String, dynamic>.from(profile);
+    _profileFetchedAt = DateTime.now();
+    return profile;
+  }
+
+  Future<Map<String, dynamic>> updateBillingProfile(
+    String billingStateCode, {
+    String source = 'MANUAL',
+    String confirmationStatus = 'CONFIRMED',
+    DateTime? detectedAt,
+  }) async {
+    final profile = _data(
+      await _send(
+        'PATCH',
+        '/me/billing-profile',
+        body: {
+          'billingStateCode': billingStateCode,
+          'billingStateSource': source,
+          'billingStateConfirmationStatus': confirmationStatus,
+          if (detectedAt != null)
+            'billingStateDetectedAt': detectedAt.toUtc().toIso8601String(),
+        },
+      ),
+    );
     _profileCache = Map<String, dynamic>.from(profile);
     _profileFetchedAt = DateTime.now();
     return profile;
@@ -1325,7 +1349,14 @@ class ActivApiClient {
       final message = error is Map<String, dynamic>
           ? error['message']?.toString()
           : null;
-      throw ActivApiException(message ?? 'Request failed', response.statusCode);
+      final code = error is Map<String, dynamic>
+          ? error['code']?.toString()
+          : null;
+      throw ActivApiException(
+        message ?? 'Request failed',
+        response.statusCode,
+        code,
+      );
     }
     return decoded;
   }

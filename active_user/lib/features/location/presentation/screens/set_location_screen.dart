@@ -6,6 +6,7 @@ import 'package:activ_user_app/core/models/selected_location.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/services/location_search_service.dart';
 import 'package:activ_user_app/core/services/location_service.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/widgets/fields/app_search_bar.dart';
 import 'package:activ_user_app/features/home/presentation/widgets/location_permission_bottom_sheet.dart';
@@ -228,16 +229,11 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
         return;
       }
 
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-      final location = await LocationSearchService.instance.reverseGeocode(
-        position.latitude,
-        position.longitude,
-      );
+      final location = await CustomerLocationBillingService.instance
+          .refreshLocation(requestPermission: true, force: true);
+      if (location == null) {
+        throw Exception('Unable to resolve your current state');
+      }
       await _selectLocation(location);
     } catch (error) {
       if (!mounted) return;

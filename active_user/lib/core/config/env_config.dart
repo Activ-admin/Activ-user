@@ -18,6 +18,15 @@ class EnvConfig {
     return dotenv.env[razorpayKeyIdKey] ?? '';
   }
 
+  /// A compile-time override makes local GST testing unambiguous even when a
+  /// release build would otherwise load `.env.production`.
+  static String get apiBaseUrl {
+    const override = String.fromEnvironment(apiBaseUrlKey);
+    return override.trim().isNotEmpty
+        ? override.trim()
+        : (dotenv.env[apiBaseUrlKey] ?? '');
+  }
+
   static Future<void> init() async {
     if (kReleaseMode) {
       await dotenv.load(fileName: '.env.production');

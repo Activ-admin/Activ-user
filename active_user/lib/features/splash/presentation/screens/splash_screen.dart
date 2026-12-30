@@ -9,6 +9,7 @@ import 'package:activ_user_app/features/onboarding/presentation/screens/onboardi
 import 'package:activ_user_app/features/saved_venues/presentation/state/saved_venues_provider.dart';
 import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -81,6 +82,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         await SharedPrefService.setProfilePhotoBase64(photo);
       }
       unawaited(_primeSavedVenues());
+      unawaited(CustomerLocationBillingService.instance.refreshIfStale());
     } catch (_) {
       // Keep startup moving. Auth failures are handled by the API client, and
       // network timeouts should not trap users on the splash screen.

@@ -17,7 +17,7 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test" || !process.env.ACTIV_PG_TEST_MARKER)
+    if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}` || !process.env.ACTIV_PG_TEST_MARKER)
       throw new Error("Isolated PostgreSQL database required");
     prisma = new PrismaService({ datasources: { db: { url: url.toString() } } });
     await prisma.$connect();
@@ -27,10 +27,11 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
   async function fixture(mode: "resource" | "participant" = "resource", label = "") {
     const suffix = randomUUID();
     const partner = await prisma.partner.create({ data: { legalName: `Phase 4 ${label} partner ${suffix}`, status: "ACTIVE" } });
+    await prisma.partnerBusinessProfile.create({ data: { partnerId: partner.id, businessName: `Phase 4 ${label} business ${suffix}`, state: "33", kycStatus: "APPROVED" } });
     const venue = await prisma.venue.create({ data: { partnerId: partner.id, name: `Phase 4 ${label} venue ${suffix}`, cityCode: `phase4-${suffix}`, latitude: 1, longitude: 1, status: "PUBLISHED", policyVersion: "phase4" } });
     const activity = await prisma.activity.create({ data: { sportCode: `P4-${suffix}`, name: `Phase 4 activity ${suffix}`, status: "PUBLISHED" } });
     await prisma.venueActivity.create({ data: { venueId: venue.id, activityId: activity.id, status: "APPROVED" } });
-    const user = await prisma.user.create({ data: { phoneE164: `+917${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "7")}` } });
+    const user = await prisma.user.create({ data: { phoneE164: `+917${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "7")}`, preferences: { billingStateCode: "33" } } });
     const facility = await prisma.facility.create({ data: { venueId: venue.id, activityId: activity.id, name: "Phase 4 facility", capacity: mode === "participant" ? 8 : 1 } });
     const category = await prisma.partnerServiceCategory.create({ data: { slug: `p4-${suffix}`, name: `Phase 4 ${suffix}`, status: "APPROVED" } });
     const service = await prisma.partnerVenueService.create({ data: {
@@ -85,7 +86,7 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
     expect(await prisma.couponRedemption.count({ where: { bookingId: order.bookingId } })).toBe(expected.funding === "NONE" ? 0 : 1);
 
     await prisma.venue.update({ where: { id: f.venue.id }, data: { financialCutoffMinutes: 0 } });
-    await prisma.$executeRawUnsafe(`INSERT INTO partner_business_profiles (id, partner_id, business_name, kyc_status, updated_at) VALUES ($1::uuid, $2::uuid, $3, 'APPROVED', now())`, randomUUID(), f.partner.id, `Phase4 downstream ${label} ${f.suffix}`);
+    await prisma.$executeRawUnsafe(`UPDATE partner_business_profiles SET business_name = $1, state = '33', kyc_status = 'APPROVED', updated_at = now() WHERE partner_id = $2::uuid`, `Phase4 downstream ${label} ${f.suffix}`, f.partner.id);
     const bankId = randomUUID();
     await prisma.$executeRawUnsafe(`INSERT INTO partner_bank_accounts (id, partner_id, account_holder_name, bank_name, account_number, account_number_last4, ifsc_code, status, is_primary, reviewed_at, beneficiary_approved_at, updated_at) VALUES ($1::uuid, $2::uuid, 'Phase 4 Holder', 'Phase 4 Bank', '0000000001', '0001', 'PHASE400001', 'APPROVED', true, now(), now(), now())`, bankId, f.partner.id);
     await prisma.payment.update({ where: { id: order.paymentId }, data: { capturedAt: new Date(Date.now() - 10 * 86_400_000) } });
@@ -132,18 +133,18 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
   it("executes M multi-slot booking through capture, ledger, settlement and native-reporting evidence", async () => {
     const f = await fixture("resource", "M"); await publishCommission(f, 500);
     const attempt = await hold(f, 180, 1, "M");
-    expect(attempt.quote).toMatchObject({ subtotal: 150_000, total: 153_000 });
+    expect(attempt.quote).toMatchObject({ subtotal: 150_000, total: 153_540 });
     expect((attempt.quote as any).financial.partnerCommission.amountPaise).toBe(7_500);
     expect((attempt.quote as any).financial.customerPlatformFee.amountPaise).toBe(3_000);
-    await captureAndSettle(f, attempt, "M", { total: 153_000, fee: 3_000, commission: 7_500, entitlement: 142_500, funding: "NONE" });
+    await captureAndSettle(f, attempt, "M", { total: 153_540, fee: 3_000, commission: 7_500, entitlement: 141_150, funding: "NONE" });
   });
 
   it("executes N participant booking through capture, ledger, settlement and reporting evidence", async () => {
     const f = await fixture("participant", "N"); await publishCommission(f, 500);
     const attempt = await hold(f, 60, 4, "N");
     expect(attempt.participantCount).toBe(4);
-    expect(attempt.quote).toMatchObject({ subtotal: 200_000, total: 204_000 });
-    await captureAndSettle(f, attempt, "N", { total: 204_000, fee: 4_000, commission: 10_000, entitlement: 190_000, funding: "NONE" });
+    expect(attempt.quote).toMatchObject({ subtotal: 200_000, total: 204_720 });
+    await captureAndSettle(f, attempt, "N", { total: 204_720, fee: 4_000, commission: 10_000, entitlement: 188_200, funding: "NONE" });
   });
 
   it("executes O1 and O2 coupon funding through capture, redemption, ledger and settlement", async () => {
@@ -155,13 +156,13 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
     const zero = await fixture("resource", "ZERO"); await publishCommission(zero, 1000, FinancialPolicyScope.VENUE); await publishCommission(zero, 0);
     const zeroAttempt = await hold(zero, 60, 1, "ZERO");
     expect((zeroAttempt.quote as any).financial.partnerCommission.amountPaise).toBe(0);
-    await captureAndSettle(zero, zeroAttempt, "ZERO", { total: 102_000, fee: 2_000, commission: 0, entitlement: 100_000, funding: "NONE" });
+    await captureAndSettle(zero, zeroAttempt, "ZERO", { total: 102_360, fee: 2_000, commission: 0, entitlement: 100_000, funding: "NONE" });
 
     const inherited = await fixture("resource", "INHERITED"); await publishCommission(inherited, 800, FinancialPolicyScope.VENUE);
     const inheritedAttempt = await hold(inherited, 60, 1, "INHERITED");
     expect((inheritedAttempt.quote as any).financial.partnerCommission.scope).toBe(FinancialPolicyScope.VENUE);
     expect((inheritedAttempt.quote as any).financial.partnerCommission.amountPaise).toBe(8_000);
-    await captureAndSettle(inherited, inheritedAttempt, "INHERITED", { total: 102_000, fee: 2_000, commission: 8_000, entitlement: 92_000, funding: "NONE" });
+    await captureAndSettle(inherited, inheritedAttempt, "INHERITED", { total: 102_360, fee: 2_000, commission: 8_000, entitlement: 90_560, funding: "NONE" });
   });
 
   it("captures a frozen 5% booking unchanged after an 8% revision becomes effective", async () => {
@@ -172,7 +173,7 @@ describePostgres("Phase 4 downstream activity financial acceptance", () => {
     await prisma.financialPolicyRevision.create({ data: { id: randomUUID(), policyType: FinancialPolicyType.PARTNER_COMMISSION, scope: FinancialPolicyScope.ACTIVITY, venueId: f.venue.id, activityId: f.activity.id, rateBps: 800, version: 2, effectiveFrom: future, reason: "Phase 4 future 800 bps" } });
     expect((attempt.quote as any).financial.partnerCommission.rateBps).toBe(500);
     expect((attempt.quote as any).financial.partnerCommission.amountPaise).toBe(5_000);
-    await captureAndSettle(f, attempt, "FROZEN", { total: 102_000, fee: 2_000, commission: 5_000, entitlement: 95_000, funding: "NONE" });
+    await captureAndSettle(f, attempt, "FROZEN", { total: 102_360, fee: 2_000, commission: 5_000, entitlement: 94_100, funding: "NONE" });
   });
 
   it("runs fixed 18% GST through quote, capture, worker, ledger and settlement", async () => {

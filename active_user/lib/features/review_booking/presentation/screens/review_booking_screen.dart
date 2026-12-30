@@ -14,6 +14,8 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:activ_user_app/core/config/env_config.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
+import 'package:activ_user_app/core/constants/indian_states.dart';
 import 'package:activ_user_app/routes/app_routes.dart';
 
 import 'package:activ_user_app/features/review_booking/presentation/widgets/selected_slot_card.dart';
@@ -155,11 +157,48 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
     return total / 100;
   }
 
+  Future<bool> _confirmDetectedBillingState() async {
+    BillingStateSuggestion? suggestion;
+    try {
+      suggestion = await CustomerLocationBillingService.instance
+          .suggestionForCheckout();
+    } catch (_) {
+      return true;
+    }
+    if (suggestion == null || !mounted) return true;
+    final detected = '${suggestion.stateName} (${suggestion.stateCode})';
+    final existing = suggestion.existingConfirmedStateCode == null
+        ? null
+        : indianStateByCode(suggestion.existingConfirmedStateCode)?.name;
+    final useDetected = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(existing == null ? 'Confirm billing state' : 'Billing state changed'),
+        content: Text(existing == null
+            ? 'Your current location suggests $detected. Use it for GST billing?'
+            : 'Your confirmed billing state is $existing. Current location suggests $detected.'),
+        actions: [
+          if (existing != null)
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep existing')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(existing == null ? 'Use detected state' : 'Use new state'),
+          ),
+        ],
+      ),
+    );
+    if (useDetected != true) return existing != null;
+    await CustomerLocationBillingService.instance.confirmSuggestion(suggestion);
+    return true;
+  }
+
   Future<void> _loadAttempt() async {
     final controller = ref.read(bookSlotControllerProvider.notifier);
     final slotId = controller.selectedSlotId;
     if (slotId == null) return;
     try {
+      if (!await _confirmDetectedBillingState()) return;
       final attempt = await controller.createBookingAttempt();
       if (!mounted) return;
       setState(() {
@@ -169,10 +208,25 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
           attempt['expiresAt']?.toString() ?? '',
         )?.toLocal();
         final quote = attempt['quote'];
-        _quote = quote is Map<String, dynamic> ? quote : const {};
+        if (quote is! Map<String, dynamic> || quote.isEmpty) {
+          throw const ActivApiException('Booking quote was not returned.', 502);
+        }
+        _quote = quote;
       });
     } on ActivApiException catch (error) {
       if (mounted) {
+        if (error.code == 'CUSTOMER_BILLING_STATE_REQUIRED' ||
+            error.message.contains('Customer billing state')) {
+          await Navigator.of(context).pushNamed(AppRoutes.editProfile);
+          if (mounted) unawaited(_loadAttempt());
+          return;
+        }
+        if (error.code == 'PARTNER_TAX_PROFILE_INCOMPLETE') {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Booking is temporarily unavailable for this venue. Please try another venue or contact support.'),
+          ));
+          return;
+        }
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(error.message)));

@@ -93,7 +93,11 @@ class CancellationSummaryScreen extends StatelessWidget {
   }
 
   String _inr(dynamic paise) =>
-      '₹${NumberFormat('#,##0').format((num.tryParse('$paise') ?? 0) / 100)}';
+      NumberFormat.currency(
+        locale: 'en_IN',
+        symbol: '₹',
+        decimalDigits: 2,
+      ).format((num.tryParse('$paise') ?? 0) / 100);
 
   String _refundPill(String status, int refund) {
     if (refund == 0) return 'No Refund';

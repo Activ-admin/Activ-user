@@ -9,7 +9,7 @@ describePostgres('historical financial preservation', () => {
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? '');
-    if (url.hostname !== '127.0.0.1' || url.pathname !== '/activ_integration_test' ||
+    if (url.hostname !== '127.0.0.1' || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}` ||
         url.username !== 'activ_integration' || !process.env.ACTIV_PG_TEST_MARKER) {
       throw new Error('Isolated test database required');
     }

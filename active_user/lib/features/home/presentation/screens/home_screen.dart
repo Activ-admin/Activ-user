@@ -23,6 +23,7 @@ import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:activ_user_app/features/home/presentation/widgets/all_sports_bottom_sheet.dart';
 import 'package:activ_user_app/features/home/presentation/widgets/upcoming_booking_reminder_card.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
 import 'package:activ_user_app/core/storage/shared_pref_service.dart';
 import 'package:activ_user_app/core/utils/venue_discount.dart';
 import 'package:geolocator/geolocator.dart';
@@ -106,6 +107,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _resolveDeviceLocation() async {
     try {
+      final detected = await CustomerLocationBillingService.instance
+          .refreshIfStale();
+      if (detected != null && mounted) {
+        setState(() {
+          _deviceLatitude = detected.latitude;
+          _deviceLongitude = detected.longitude;
+        });
+      }
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();

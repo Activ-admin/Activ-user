@@ -20,7 +20,7 @@ describePostgres("activity policy resolution against the shared disposable datab
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test" || !process.env.ACTIV_PG_TEST_MARKER)
+    if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}` || !process.env.ACTIV_PG_TEST_MARKER)
       throw new Error("Isolated test database required");
     prisma = new PrismaService({ datasources: { db: { url: url.toString() } } });
     await prisma.$connect();
@@ -31,10 +31,11 @@ describePostgres("activity policy resolution against the shared disposable datab
   it("resolves the Partner-published activity revision and freezes independent fee amounts", async () => {
     const suffix = randomUUID();
     const partner = await prisma.partner.create({ data: { legalName: `Integration partner ${suffix}`, status: "ACTIVE" } });
+    await prisma.partnerBusinessProfile.create({ data: { partnerId: partner.id, businessName: `Integration business ${suffix}`, state: "33", kycStatus: "APPROVED" } });
     const venue = await prisma.venue.create({
       data: { partnerId: partner.id, name: `Integration venue ${suffix}`, cityCode: "integration-city", latitude: 1, longitude: 1, status: "PUBLISHED", policyVersion: "test" },
     });
-    const actor = await prisma.user.create({ data: { phoneE164: `+919${Date.now().toString().slice(-9)}` } });
+    const actor = await prisma.user.create({ data: { phoneE164: `+919${Date.now().toString().slice(-9)}`, preferences: { billingStateCode: "33" } } });
     const activity = await prisma.activity.create({ data: { sportCode: suffix, name: `Football ${suffix}`, status: "PUBLISHED" } });
     await prisma.venueActivity.create({ data: { venueId: venue.id, activityId: activity.id, status: "APPROVED" } });
     const partnerBackendRoot = "/Users/lalitjangid/Projects/ACTIV/activ-partner-client/activ-backend";
@@ -160,9 +161,9 @@ describePostgres("activity policy resolution against the shared disposable datab
       SETTLEMENT_PROVIDER: "DISABLED", SETTLEMENT_WORKING_DAYS: "0", PAYOUT_KILL_SWITCH: "true",
     }[key] ?? fallback)) };
     await prisma.venue.update({ where: { id: venue.id }, data: { financialCutoffMinutes: 0 } });
-    await prisma.$executeRawUnsafe(`INSERT INTO partner_business_profiles
-      (id, partner_id, business_name, kyc_status, updated_at)
-      VALUES ($1::uuid, $2::uuid, $3, 'APPROVED', now())`, randomUUID(), partner.id, `Business ${suffix}`);
+    await prisma.$executeRawUnsafe(`UPDATE partner_business_profiles
+      SET business_name = $1, state = '33', kyc_status = 'APPROVED', updated_at = now()
+      WHERE partner_id = $2::uuid`, `Business ${suffix}`, partner.id);
     const bankId = randomUUID();
     await prisma.$executeRawUnsafe(`INSERT INTO partner_bank_accounts
       (id, partner_id, account_holder_name, bank_name, account_number, account_number_last4,
@@ -217,7 +218,7 @@ describePostgres("activity policy resolution against the shared disposable datab
     });
     const activity = await prisma.activity.create({ data: { sportCode: `SC-${suffix}`, name: `Scenario activity ${suffix}`, status: "PUBLISHED" } });
     await prisma.venueActivity.create({ data: { venueId: venue.id, activityId: activity.id, status: "APPROVED" } });
-    const actor = await prisma.user.create({ data: { phoneE164: `+917${randomUUID().replace(/\D/g, "").slice(0, 9).padEnd(9, "7")}` } });
+    const actor = await prisma.user.create({ data: { phoneE164: `+917${randomUUID().replace(/\D/g, "").slice(0, 9).padEnd(9, "7")}`, preferences: { billingStateCode: "33" } } });
     const partnerRoot = "/Users/lalitjangid/Projects/ACTIV/activ-partner-client/activ-backend";
     const { FinancialPoliciesService } = require(`${partnerRoot}/src/modules/financial-policies/financial-policies.service.ts`);
     const { PrismaService: PartnerPrismaService } = require(`${partnerRoot}/src/prisma/prisma.service.ts`);

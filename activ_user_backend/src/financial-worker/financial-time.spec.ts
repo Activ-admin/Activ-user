@@ -23,6 +23,15 @@ describe("financial time rules", () => {
     ).toBe("2026-12-06");
   });
 
+  it("handles an overnight 23:00 venue close on both sides of the cutoff", () => {
+    expect(
+      accountingDateForCapture(new Date("2026-12-05T17:29:00Z"), 1380),
+    ).toBe("2026-12-05");
+    expect(
+      accountingDateForCapture(new Date("2026-12-05T17:31:00Z"), 1380),
+    ).toBe("2026-12-06");
+  });
+
   it("skips weekends and banking holidays for T+2", () => {
     const holidays = new Set(["2026-12-08"]);
     expect(addWorkingDays("2026-12-04", 2, holidays)).toBe("2026-12-09");

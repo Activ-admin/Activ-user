@@ -57,6 +57,10 @@ class PriceBreakdownCard extends StatelessWidget {
                 breakdown.gstAmount,
                 isHighlight: true,
               ),
+              if (breakdown.cgst > 0) _buildRow('CGST (9%)', breakdown.cgst),
+              if (breakdown.sgst > 0) _buildRow('SGST (9%)', breakdown.sgst),
+              if (breakdown.igst > 0) _buildRow('IGST (18%)', breakdown.igst),
+              if (breakdown.utgst > 0) _buildRow('UTGST', breakdown.utgst),
               const SizedBox(height: 8),
               _buildRow(
                 'Total',

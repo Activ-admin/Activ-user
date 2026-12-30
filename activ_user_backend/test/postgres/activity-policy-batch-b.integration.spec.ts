@@ -13,7 +13,7 @@ describePostgres("Batch B activity policy acceptance J-L", () => {
 
   beforeAll(async () => {
     const url = new URL(process.env.ACTIV_PG_TEST_URL ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/activ_integration_test") throw new Error("Isolated test database required");
+    if (url.hostname !== "127.0.0.1" || url.pathname !== `/${process.env.ACTIV_PG_EXPECTED_DATABASE ?? "activ_integration_test"}`) throw new Error("Isolated test database required");
     prisma = new PrismaService({ datasources: { db: { url: url.toString() } } });
     await prisma.$connect();
   });
@@ -40,10 +40,11 @@ describePostgres("Batch B activity policy acceptance J-L", () => {
   async function fixture(activityCount = 1) {
     const suffix = randomUUID();
     const partner = await prisma.partner.create({ data: { legalName: `Batch B partner ${suffix}`, status: "ACTIVE" } });
+    await prisma.partnerBusinessProfile.create({ data: { partnerId: partner.id, businessName: `Batch B business ${suffix}`, state: "33", kycStatus: "APPROVED" } });
     const venue = await prisma.venue.create({ data: { partnerId: partner.id, name: `Batch B venue ${suffix}`, cityCode: `batch-b-${suffix}`, latitude: 1, longitude: 1, status: "PUBLISHED", policyVersion: "batch-b" } });
     const activities = await Promise.all(Array.from({ length: activityCount }, (_, i) => prisma.activity.create({ data: { sportCode: `BB-${suffix}-${i}`, name: `Batch B activity ${suffix}-${i}`, status: "PUBLISHED" } })));
     await prisma.venueActivity.createMany({ data: activities.map((activity) => ({ venueId: venue.id, activityId: activity.id, status: "APPROVED" })) });
-    const user = await prisma.user.create({ data: { phoneE164: `+918${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "8")}` } });
+    const user = await prisma.user.create({ data: { phoneE164: `+918${suffix.replace(/\D/g, "").slice(0, 9).padEnd(9, "8")}`, preferences: { billingStateCode: "33" } } });
     const facility = await prisma.facility.create({ data: { venueId: venue.id, activityId: activities[0].id, name: "Batch B court", capacity: 1 } });
     const category = await prisma.partnerServiceCategory.create({ data: { slug: `batch-b-${suffix}`, name: `Batch B ${suffix}`, status: "APPROVED" } });
     const service = await prisma.partnerVenueService.create({ data: {

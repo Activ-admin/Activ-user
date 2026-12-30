@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:activ_user_app/core/models/selected_location.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
+import 'package:activ_user_app/core/constants/indian_states.dart';
 import 'package:geocoding/geocoding.dart';
 
 class LocationSearchService {
@@ -49,6 +50,7 @@ class LocationSearchService {
       locality: suggestion.raw['locality']?.toString(),
       district: suggestion.raw['district']?.toString(),
       state: suggestion.raw['state']?.toString(),
+      stateCode: indianStateCodeForName(suggestion.raw['state']?.toString()),
       country: suggestion.raw['country']?.toString(),
       countryCode: suggestion.raw['countryCode']?.toString(),
       cityCode: suggestion.raw['cityCode']?.toString(),
@@ -64,20 +66,16 @@ class LocationSearchService {
     double longitude,
   ) async {
     try {
-      final data = await ActivApiClient.instance.reverseLocation(
-        latitude: latitude,
-        longitude: longitude,
-      ).timeout(const Duration(seconds: 4));
+      final data = await ActivApiClient.instance
+          .reverseLocation(latitude: latitude, longitude: longitude)
+          .timeout(const Duration(seconds: 4));
       final location = _selectedLocationFromJson(data, latitude, longitude);
       if (location != null && location.displayName != 'Current location') {
         return location;
       }
     } catch (_) {}
 
-    final deviceLocation = await _reverseGeocodeWithDevice(
-      latitude,
-      longitude,
-    );
+    final deviceLocation = await _reverseGeocodeWithDevice(latitude, longitude);
     if (deviceLocation != null &&
         deviceLocation.displayName != 'Current location') {
       return deviceLocation;
@@ -124,6 +122,7 @@ class LocationSearchService {
         subLocality: place.subLocality,
         district: place.subAdministrativeArea,
         state: place.administrativeArea,
+        stateCode: indianStateCodeForName(place.administrativeArea),
         country: place.country,
         countryCode: place.isoCountryCode,
         postalCode: place.postalCode,
@@ -173,6 +172,9 @@ class LocationSearchService {
       locality: locality ?? main,
       district: json['district']?.toString(),
       state: json['state']?.toString(),
+      stateCode:
+          json['stateCode']?.toString() ??
+          indianStateCodeForName(json['state']?.toString()),
       country: json['country']?.toString(),
       countryCode: json['countryCode']?.toString(),
       postalCode: json['postalCode']?.toString(),
@@ -187,9 +189,7 @@ class LocationSearchService {
     return PlaceSuggestion(
       placeId: json['placeId']?.toString() ?? '',
       mainText:
-          json['mainText']?.toString() ??
-          displayName?.split(',').first ??
-          '',
+          json['mainText']?.toString() ?? displayName?.split(',').first ?? '',
       secondaryText: json['secondaryText']?.toString() ?? '',
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),

@@ -13,28 +13,19 @@ import {
   WalletCards,
 } from 'lucide-react';
 import { AdminApi } from '../apiClient';
+import type { FinancialLedgerReport } from '../apiClient';
 import { formatIndiaDateTime } from '../utils/indiaDate';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 
 type DashboardState = {
   overview: any;
-  revenueData: Array<{ date: string; fullDate: string; revenue: number }>;
+  revenueData: Array<{ date: string; revenue: number }>;
   bookingStatusData: Array<{ status: string; count: number }>;
   recentBookings: any[];
   users: any[];
   venues: any[];
   refunds: any[];
   tickets: any[];
+  ledgerReport: FinancialLedgerReport | null;
 };
 
 const emptyDashboard: DashboardState = {
@@ -46,6 +37,7 @@ const emptyDashboard: DashboardState = {
   venues: [],
   refunds: [],
   tickets: [],
+  ledgerReport: null,
 };
 
 const moneyFromPaise = (value: unknown) => {
@@ -92,7 +84,7 @@ export default function DashboardScreen() {
 
         const [
           overviewResult,
-          revenueResult,
+          ledgerResult,
           bookingStatusResult,
           bookingsResult,
           usersResult,
@@ -101,7 +93,7 @@ export default function DashboardScreen() {
           ticketsResult,
         ] = await Promise.allSettled([
           AdminApi.getDashboardOverview(),
-          AdminApi.getDashboardRevenue(30),
+          AdminApi.getFinancialLedgerReport(),
           AdminApi.getDashboardBookings(30),
           AdminApi.getBookings({ page: 1, limit: 6 }),
           AdminApi.getUsers({ page: 1, limit: 100 }),
@@ -111,22 +103,13 @@ export default function DashboardScreen() {
         ]);
 
         const overview = overviewResult.status === 'fulfilled' ? overviewResult.value : null;
-        const revenue = revenueResult.status === 'fulfilled' ? revenueResult.value : [];
+        const ledgerReport = ledgerResult.status === 'fulfilled' ? ledgerResult.value : null;
         const bookingStatus = bookingStatusResult.status === 'fulfilled' ? bookingStatusResult.value : [];
         const bookings = bookingsResult.status === 'fulfilled' ? bookingsResult.value.items : [];
         const users = usersResult.status === 'fulfilled' ? usersResult.value.items : [];
         const venues = venuesResult.status === 'fulfilled' ? venuesResult.value.items : [];
         const refunds = refundsResult.status === 'fulfilled' ? refundsResult.value.items : [];
         const tickets = ticketsResult.status === 'fulfilled' ? ticketsResult.value.items : [];
-
-        const revenueData = revenue.map((item: any) => {
-          const fullDate = new Date(item.day || item.date || item.createdAt).toISOString().slice(0, 10);
-          return {
-            fullDate,
-            date: fullDate.slice(5),
-            revenue: moneyFromPaise(item.customerCollectionsPaise ?? item.amountPaise ?? item.totalPaise),
-          };
-        });
 
         const bookingStatusData = bookingStatus.map((item: any) => ({
           status: item.status || item.bookingStatus || item.name || 'Unknown',
@@ -135,18 +118,18 @@ export default function DashboardScreen() {
 
         setDashboard({
           overview,
-          revenueData,
+          revenueData: [],
           bookingStatusData,
           recentBookings: bookings,
           users,
           venues,
           refunds,
           tickets,
+          ledgerReport,
         });
 
-        if (!overview && !revenue.length && !bookings.length) {
-          setError('Dashboard APIs did not return data.');
-        }
+        if (!overview && !bookings.length) setError('Dashboard APIs did not return data.');
+        if (ledgerResult.status === 'rejected') setError('Canonical ledger reporting is unavailable. Financial cards are hidden.');
       } catch (err: any) {
         setError(err.message || 'Unable to load dashboard.');
       } finally {
@@ -158,11 +141,7 @@ export default function DashboardScreen() {
   }, []);
 
   const totals = dashboard.overview?.totals ?? {};
-  const grossPlatformFees = moneyFromPaise(totals.grossPlatformFeesPaise);
-  const customerCollections = moneyFromPaise(totals.customerCollectionsPaise);
-  const totalRefunds = dashboard.refunds.reduce((sum, refund) => (
-    sum + moneyFromPaise(refund.amountPaise ?? refund.refundPaise ?? refund.totalPaise)
-  ), 0);
+  const ledger = dashboard.ledgerReport;
   const activeUsers = dashboard.users.filter(user => user.status === 'ACTIVE').length;
   const activitiesCount = totals.activities
     ?? dashboard.venues.reduce((sum, venue) => sum + Number(venue._count?.activities ?? venue.activitiesCount ?? 0), 0);
@@ -170,38 +149,19 @@ export default function DashboardScreen() {
   const currentAdmin = useMemo(() => getTokenEmail(), []);
 
   const cards = [
-    { label: 'Gross platform fees (pre-adjustment)', value: formatMoney(grossPlatformFees), icon: WalletCards, color: 'teal' },
-    { label: 'Customer collections', value: formatMoney(customerCollections), icon: IndianRupee, color: 'sky' },
+    { label: 'Adjusted ACTIV fee revenue', value: ledger ? formatMoney(moneyFromPaise(ledger.netActivFeeRevenue)) : 'Unavailable', icon: WalletCards, color: 'teal' },
+    { label: 'Gross customer collections', value: ledger ? formatMoney(moneyFromPaise(ledger.grossCustomerCollections)) : 'Unavailable', icon: IndianRupee, color: 'sky' },
     { label: 'Users', value: totals.users ?? dashboard.users.length, icon: Users, color: 'blue' },
     { label: 'Bookings', value: totals.bookings ?? 0, icon: CalendarDays, color: 'purple' },
     { label: 'Venues', value: totals.venues ?? dashboard.venues.length, icon: Building2, color: 'orange' },
     { label: 'Open Tickets', value: openTickets, icon: Headphones, color: 'red' },
     { label: 'Active Users', value: activeUsers, icon: UserCheck, color: 'sky' },
     { label: 'Activities', value: activitiesCount, icon: Activity, color: 'teal' },
-    { label: 'Refunds', value: formatMoney(totalRefunds), icon: IndianRupee, color: 'orange' },
+    { label: 'Customer refunds', value: ledger ? formatMoney(moneyFromPaise(ledger.customerRefunds)) : 'Unavailable', icon: IndianRupee, color: 'orange' },
     { label: 'Current Admin', value: currentAdmin, icon: ShieldCheck, color: 'indigo', wide: true },
   ];
 
   if (loading) return <div className="loading-state">Loading dashboard...</div>;
-
-  const exportRevenue = () => {
-    if (!dashboard.revenueData.length) {
-      setError('No revenue data is available to export for the last 30 days.');
-      return;
-    }
-    const csv = [
-      'Date,Customer collections after processed refunds (INR)',
-      ...dashboard.revenueData.map(({ fullDate, revenue }) => `${fullDate},${revenue.toFixed(2)}`),
-    ].join('\r\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'revenue.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
 
   return (
     <div className="dashboard-page">
@@ -210,7 +170,7 @@ export default function DashboardScreen() {
           <h1 className="page-title">Dashboard</h1>
           <p>Business overview</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={exportRevenue}>Export CSV</button>
+        <a className="btn btn-primary" href="/finance">Open Finance</a>
       </div>
 
       {error && <div className="dashboard-error">{error}</div>}
@@ -230,26 +190,8 @@ export default function DashboardScreen() {
 
       <div className="dashboard-chart-grid">
         <section className="glass-card dashboard-panel revenue-panel">
-          <h2>Customer collections after processed refunds (last 30 days)</h2>
-          {dashboard.revenueData.length === 0 || dashboard.revenueData.every(item => item.revenue === 0) ? (
-            <div className="empty-state">No captured payments yet</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={220}>
-              <AreaChart data={dashboard.revenueData} margin={{ top: 8, right: 20, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="dashboardRevenue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="var(--primary)" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e6edf5" />
-                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} tickFormatter={value => `₹${value}`} />
-                <Tooltip formatter={(value) => [formatMoney(Number(value ?? 0)), 'Customer collections']} />
-                <Area type="monotone" dataKey="revenue" stroke="var(--primary)" strokeWidth={3} fill="url(#dashboardRevenue)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          )}
+          <h2>Canonical financial reporting</h2>
+          <div className="empty-state">{ledger ? 'Ledger metrics are current and available in Finance.' : 'Ledger metrics are unavailable; no legacy revenue values are shown.'}</div>
         </section>
 
         <section className="glass-card dashboard-panel status-panel">
@@ -257,15 +199,9 @@ export default function DashboardScreen() {
           {dashboard.bookingStatusData.length === 0 || dashboard.bookingStatusData.every(item => item.count === 0) ? (
             <div className="empty-state compact">No bookings yet</div>
           ) : (
-            <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={dashboard.bookingStatusData} margin={{ top: 12, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e6edf5" />
-                <XAxis dataKey="status" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                <Tooltip />
-                <Bar dataKey="count" fill="var(--primary)" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <div className="booking-status-list">
+              {dashboard.bookingStatusData.map(item => <div key={item.status}><span>{item.status}</span><strong>{item.count}</strong></div>)}
+            </div>
           )}
         </section>
       </div>
@@ -297,7 +233,7 @@ export default function DashboardScreen() {
                     className="clickable-row"
                     tabIndex={0}
                     onClick={() => navigate('/bookings', { state: { bookingId: booking.id } })}
-                    onKeyDown={(event) => {
+                    onKeyDown={event => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
                         event.currentTarget.click();

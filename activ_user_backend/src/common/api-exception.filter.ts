@@ -24,6 +24,12 @@ export class ApiExceptionFilter implements ExceptionFilter {
       typeof exceptionResponse === "object" && exceptionResponse !== null
         ? exceptionResponse
         : {};
+    const responseCode =
+      typeof details === "object" &&
+      details !== null &&
+      typeof (details as Record<string, unknown>).code === "string"
+        ? (details as Record<string, string>).code
+        : undefined;
     if (!(exception instanceof HttpException)) {
       console.error(
         exception instanceof Error
@@ -31,12 +37,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
           : exception,
       );
     }
-    response
-      .status(status)
-      .json({
-        error: { code: this.codeFor(status), message, details },
-        requestId: request.requestId,
-      });
+    response.status(status).json({
+      error: { code: responseCode ?? this.codeFor(status), message, details },
+      requestId: request.requestId,
+    });
   }
 
   private messageFor(exceptionResponse: unknown, status: number): string {

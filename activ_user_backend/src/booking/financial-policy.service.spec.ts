@@ -2,6 +2,7 @@ import { FinancialPolicyScope, FinancialPolicyType } from "@prisma/client";
 import {
   buildFinancialQuote,
   FinancialPolicyService,
+  mergePartnerTaxProfile,
   roundBpsPaise,
 } from "./financial-policy.service";
 
@@ -50,6 +51,40 @@ const policyForTarget = (
 ) => policy(type, rateBps, target.scope as FinancialPolicyScope, target);
 
 describe("financial policy inheritance", () => {
+  it("uses a valid venue partner state when an older business tax row omitted it", () => {
+    expect(
+      mergePartnerTaxProfile(
+        { state: null, gstNumber: "03AAACB2894G1ZX", kycStatus: "APPROVED" },
+        { state: "Punjab", onboardingStatus: "APPROVED" },
+      ),
+    ).toMatchObject({
+      state: "Punjab",
+      gstNumber: "03AAACB2894G1ZX",
+      kycStatus: "APPROVED",
+      onboardingStatus: "APPROVED",
+    });
+  });
+
+  it("fails checkout before quote creation when dynamic customer state is missing", async () => {
+    const previous = { ...process.env };
+    process.env.NODE_ENV = "test";
+    process.env.FINANCIAL_GST_ENABLED = "true";
+    process.env.GST_SUPPLIER_TAX_PROFILE_VERSION = "activ-gst-v1";
+    process.env.DEMO_PAYMENT = "false";
+    await expect(
+      new FinancialPolicyService().gstConfigForTransaction(
+        {
+          user: {
+            findUnique: jest.fn().mockResolvedValue({ preferences: {} }),
+          },
+        } as any,
+        "user-id",
+        { state: "Tamil Nadu", gstNumber: null, kycStatus: "PENDING" },
+      ),
+    ).rejects.toThrow("Customer billing state is required");
+    process.env = previous;
+  });
+
   it.each([
     [FinancialPolicyScope.VENUE, undefined, 0],
     [FinancialPolicyScope.PARTNER, "true", 500],
@@ -282,6 +317,91 @@ describe("financial policy inheritance", () => {
 });
 
 describe("financial quote arithmetic", () => {
+  it("freezes the approved mixed-state ₹1,000 example with independent tax", () => {
+    const quote = buildFinancialQuote(
+      100_000n,
+      0n,
+      policy(FinancialPolicyType.PARTNER_COMMISSION, 1_000),
+      policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 1_000),
+      "UNCLASSIFIED",
+      null,
+      {
+        enabled: true,
+        jurisdiction: "INTRA_STATE",
+        supplierTaxProfileVersion: "activ-gst-v1",
+        customerBillingStateCode: "33",
+        partnerBillingStateCode: "03",
+        partnerGstin: "03AAACB2894G1ZX",
+        partnerGstinVerified: true,
+      },
+    );
+    expect(quote.total).toBe(111_800);
+    expect(quote.financial.partnerEntitlementPaise).toBe(88_200);
+    expect(quote.financial.grossActivFeeRevenuePaise).toBe(20_000);
+    expect(quote.gst?.customerPlatformFee).toMatchObject({
+      cgstPaise: 900,
+      sgstPaise: 900,
+      igstPaise: 0,
+    });
+    expect(quote.gst?.partnerCommission).toMatchObject({
+      cgstPaise: 0,
+      sgstPaise: 0,
+      igstPaise: 1_800,
+    });
+  });
+
+  it.each([
+    ["08", 0, 0, 1_800],
+    ["33", 900, 900, 0],
+  ] as const)(
+    "uses the latest customer billing state for a fresh dynamic quote: %s",
+    (customerState, cgstPaise, sgstPaise, igstPaise) => {
+      const quote = buildFinancialQuote(
+        100_000n,
+        0n,
+        policy(FinancialPolicyType.PARTNER_COMMISSION, 1_000),
+        policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 1_000),
+        "UNCLASSIFIED",
+        null,
+        {
+          enabled: true,
+          jurisdiction: "INTRA_STATE",
+          supplierTaxProfileVersion: "activ-gst-v1",
+          customerBillingStateCode: customerState,
+          partnerBillingStateCode: "33",
+          partnerGstin: "33AAAPT0001A1Z5",
+          partnerGstinVerified: true,
+        },
+      );
+      expect(quote.gst?.configVersion).toBe("activ-gst-v1");
+      expect(quote.gst?.jurisdiction).toBe("DYNAMIC");
+      expect(quote.gst?.customerPlatformFee).toMatchObject({
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+      });
+    },
+  );
+
+  it("does not fall back to fixed intra-state GST when dynamic state data is missing", () => {
+    expect(() =>
+      buildFinancialQuote(
+        100_000n,
+        0n,
+        policy(FinancialPolicyType.PARTNER_COMMISSION, 1_000),
+        policy(FinancialPolicyType.CUSTOMER_PLATFORM_FEE, 1_000),
+        "UNCLASSIFIED",
+        null,
+        {
+          enabled: true,
+          jurisdiction: "INTRA_STATE",
+          supplierTaxProfileVersion: "activ-gst-v1",
+          partnerBillingStateCode: "33",
+        },
+      ),
+    ).toThrow("Customer billing state is required");
+  });
+
   it.each([
     [2_000, 200, 102_000, 80_000, 22_000],
     [2_000, 500, 105_000, 80_000, 25_000],

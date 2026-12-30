@@ -14,9 +14,11 @@ import { PaymentsService } from "../payments/payments.service";
 import { RazorpayXService } from "../payments/razorpayx.service";
 import {
   accountingDateForCapture,
+  addWorkingDays,
   closeDeadlineUtc,
   settlementEligibilityAt,
 } from "./financial-time";
+import { verifyFinancialJournal } from "./financial-event-recovery";
 
 type Job = {
   job_key: string;
@@ -258,6 +260,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             SELECT id FROM financial_events
             WHERE next_attempt_at <= now()
               AND attempt_count < 10
+              AND COALESCE(last_error, '') NOT LIKE 'APPROVAL_BLOCKED:%'
               AND (status IN ('PENDING', 'FAILED') OR lease_expires_at < now())
             ORDER BY occurred_at, id FOR UPDATE SKIP LOCKED LIMIT 1
           )
@@ -276,24 +279,59 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
               AND claim_token = ${event.claim_token}::uuid AND status = 'PROCESSING'
               AND lease_expires_at > now() FOR UPDATE`;
           if (!owned[0]) return;
-          const exists = (await tx.$queryRaw<Array<{ exists: boolean }>>`
-            SELECT EXISTS(SELECT 1 FROM financial_journal_entries
-              WHERE source_event_key = ${event.source_event_key}) AS exists
-          `)[0]?.exists ?? false;
-          const result = exists
-            ? { complete: true }
-            : await this.writeJournal(tx, event);
-          if (result.complete)
+          const verification = await verifyFinancialJournal(tx, event);
+          if (verification.valid) {
+            await tx.$executeRaw`UPDATE financial_events SET status = 'PROCESSED',
+              processed_at = COALESCE(processed_at, now()), lease_expires_at = NULL,
+              claim_token = NULL, last_error = NULL
+              WHERE id = ${event.id}::uuid AND claim_token = ${event.claim_token}::uuid`;
+            await tx.$executeRaw`UPDATE financial_exceptions
+              SET status = 'RESOLVED', resolved_at = COALESCE(resolved_at, now()),
+                  details = details || jsonb_build_object('resolvedBy', 'financial-worker',
+                    'resolvedAt', now())
+              WHERE exception_key = ${`exhausted-event:${event.id}`}
+                AND status <> 'RESOLVED'`;
+            return;
+          }
+          if (verification.exists) {
+            await tx.$executeRaw`INSERT INTO financial_exceptions
+              (id, exception_key, category, severity, entity_type, entity_id, details)
+              VALUES (${randomUUID()}::uuid, ${`journal-inconsistent:${event.id}`},
+                'FINANCIAL_EVENT_JOURNAL_INCONSISTENT', 'CRITICAL', 'financial_event',
+                ${event.id}, ${JSON.stringify({ sourceEventKey: event.source_event_key,
+                  reason: verification.reason })}::jsonb)
+              ON CONFLICT (exception_key) DO UPDATE SET
+                details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+            await tx.$executeRaw`UPDATE financial_events SET status = 'FAILED',
+              lease_expires_at = NULL, claim_token = NULL,
+              last_error = ${`JOURNAL_INCONSISTENT:${verification.reason ?? "unknown"}`},
+              next_attempt_at = now() + interval '15 minutes'
+              WHERE id = ${event.id}::uuid AND claim_token = ${event.claim_token}::uuid`;
+            return;
+          }
+          const result = await this.writeJournal(tx, event);
+          if (result.complete) {
+            const completed = await verifyFinancialJournal(tx, event);
+            if (!completed.valid)
+              throw new Error(`Journal write failed verification: ${completed.reason}`);
             await tx.$executeRaw`UPDATE financial_events SET status = 'PROCESSED',
               processed_at = now(), lease_expires_at = NULL, claim_token = NULL,
               last_error = NULL WHERE id = ${event.id}::uuid
                 AND claim_token = ${event.claim_token}::uuid`;
-          else
+          } else
             await tx.$executeRaw`UPDATE financial_events SET status = 'PENDING',
               processed_at = NULL, lease_expires_at = NULL, claim_token = NULL,
-              last_error = ${result.pendingReason ?? "Financial accounting components remain pending"},
-              next_attempt_at = now() + interval '60 seconds'
+              attempt_count = GREATEST(attempt_count - 1, 0),
+              last_error = ${`APPROVAL_BLOCKED:${result.pendingReason ?? "Financial accounting components remain pending"}`},
+              next_attempt_at = now() + interval '365 days'
               WHERE id = ${event.id}::uuid AND claim_token = ${event.claim_token}::uuid`;
+          if (result.complete)
+            await tx.$executeRaw`UPDATE financial_exceptions
+              SET status = 'RESOLVED', resolved_at = COALESCE(resolved_at, now()),
+                  details = details || jsonb_build_object('resolvedBy', 'financial-worker',
+                    'resolvedAt', now())
+              WHERE exception_key = ${`exhausted-event:${event.id}`}
+                AND status <> 'RESOLVED'`;
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -778,6 +816,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async generateSettlementBatches(): Promise<void> {
+    await this.finalizeDueSettlementBatches();
     const holidayRows = await this.prisma.$queryRaw<
       Array<{ holiday_date: Date }>
     >`
@@ -832,7 +871,7 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           WHERE exception.entity_type = 'booking' AND exception.entity_id = j.booking_id::text
             AND exception.category = 'FULL_DISCOUNT_CANCELLATION'
             AND exception.status = 'OPEN')
-      ORDER BY j.capture_at LIMIT 500
+      ORDER BY j.capture_at
     `;
     const now = new Date();
     const ready = candidates
@@ -846,9 +885,46 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         ),
       }))
       .filter((row) => row.eligibility <= now);
-    const groups = new Map<string, typeof ready>();
-    for (const row of ready) {
-      const cycle = row.eligibility.toISOString().slice(0, 10);
+    const finalizedGroups = new Set(
+      (
+        await this.prisma.$queryRaw<
+          Array<{
+            partner_id: string;
+            bank_account_id: string;
+            bank_account_version: number;
+            currency: string;
+            cycle_date: Date;
+            provider: string;
+          }>
+        >`
+          SELECT partner_id, bank_account_id, bank_account_version, currency,
+            cycle_date, provider
+          FROM settlement_batches
+          WHERE finalized_at IS NOT NULL`
+      ).map(
+        (row) =>
+          `${row.partner_id}|${row.bank_account_id}|${row.bank_account_version}|${row.currency}|${row.cycle_date.toISOString().slice(0, 10)}|${row.provider}`,
+      ),
+    );
+    const deferLateArrivals = this.booleanConfig(
+      "SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE",
+      false,
+    );
+    const adjustedReady = ready.map((row) => {
+      const originalCycle = row.eligibility.toISOString().slice(0, 10);
+      const originalKey = `${row.partner_id}|${row.bank_account_id}|${row.bank_account_version}|${row.currency}|${originalCycle}|${provider}`;
+      if (!deferLateArrivals || !finalizedGroups.has(originalKey))
+        return { ...row, settlementCycle: originalCycle };
+      const nextCycle = addWorkingDays(originalCycle, 1, holidays);
+      return {
+        ...row,
+        settlementCycle: nextCycle,
+        eligibility: closeDeadlineUtc(nextCycle, row.cutoff_minutes),
+      };
+    });
+    const groups = new Map<string, typeof adjustedReady>();
+    for (const row of adjustedReady) {
+      const cycle = row.settlementCycle;
       const key = `${row.partner_id}|${row.bank_account_id}|${row.bank_account_version}|${row.currency}|${cycle}|${provider}`;
       groups.set(key, [...(groups.get(key) ?? []), row]);
     }
@@ -879,13 +955,30 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           selectedProvider,
         ] = key.split("|");
         const limit = pending[0].payout_limit_paise;
+        const closingEvidence = allocations
+          .filter((item) => availableIds.has(item.entry_id))
+          .map((item) => ({
+            venueId: item.venue_id,
+            cutoffMinutes: item.cutoff_minutes,
+            cycleDate: cycle,
+          }))
+          .sort((a, b) => a.venueId.localeCompare(b.venueId));
+        const finalizationCutoffAt = allocations
+          .filter((item) => availableIds.has(item.entry_id))
+          .map((item) => closeDeadlineUtc(cycle, item.cutoff_minutes))
+          .reduce(
+            (latest, current) => (current > latest ? current : latest),
+            new Date(0),
+          );
         const open = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM settlement_batches
           WHERE partner_id = ${partnerId}::uuid AND bank_account_id = ${bankId}::uuid
             AND bank_account_version = ${Number(bankVersion)} AND currency = ${currency}
             AND cycle_date = ${cycle}::date AND provider = ${selectedProvider}
+            AND finalized_at IS NULL
             AND (status = 'READY' OR (status = 'HELD' AND hold_reason IN
-              ('SETTLEMENT_PROVIDER_DISABLED', 'PARTNER_PAYOUT_LIMIT')))
+              ('SETTLEMENT_PROVIDER_DISABLED', 'PARTNER_PAYOUT_LIMIT',
+               'BENEFICIARY_UNAVAILABLE', 'INSUFFICIENT_RAZORPAYX_FUNDING')))
           ORDER BY created_at FOR UPDATE LIMIT 1`;
         let batchId = open[0]?.id;
         if (!batchId) {
@@ -908,11 +1001,13 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           await tx.$executeRaw`
             INSERT INTO settlement_batches
               (id, idempotency_key, partner_id, bank_account_id, bank_account_version,
-               currency, cycle_date, provider, status, amount_paise, eligibility_at, hold_reason)
+               currency, cycle_date, provider, status, amount_paise, eligibility_at,
+               hold_reason, finalization_cutoff_at, closing_evidence)
             VALUES (${batchId}::uuid, ${`settlement:${key}:v${versions[0]?.version ?? 1}`},
               ${partnerId}::uuid, ${bankId}::uuid, ${Number(bankVersion)}, ${currency},
               ${cycle}::date, ${selectedProvider}, ${heldReason ? "HELD" : "READY"},
-              ${amount}, ${pending[0].eligibility}, ${heldReason})`;
+              ${amount}, ${pending[0].eligibility}, ${heldReason},
+              ${finalizationCutoffAt}, ${JSON.stringify(closingEvidence)}::jsonb)`;
         }
         for (const allocation of pending) {
           const allocated = await tx.$queryRaw<Array<{ id: string }>>`
@@ -945,6 +1040,10 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
           UPDATE settlement_batches batch SET
             amount_paise = totals.amount_paise,
             eligibility_at = LEAST(batch.eligibility_at, ${pending[0].eligibility}),
+            finalization_cutoff_at = GREATEST(
+              COALESCE(batch.finalization_cutoff_at, ${finalizationCutoffAt}),
+              ${finalizationCutoffAt}),
+            closing_evidence = ${JSON.stringify(closingEvidence)}::jsonb,
             status = CASE
               WHEN batch.provider = 'DISABLED' THEN 'HELD'
               WHEN ${limit}::bigint IS NOT NULL AND totals.amount_paise > ${limit}::bigint THEN 'HELD'
@@ -961,6 +1060,117 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
             FROM settlement_allocations WHERE batch_id = ${batchId}::uuid) totals
           WHERE batch.id = ${batchId}::uuid AND totals.amount_paise > 0`;
       });
+    await this.finalizeDueSettlementBatches();
+  }
+
+  /**
+   * Finalization is a durable barrier between allocation and provider
+   * submission. Membership and amount are never changed after this update;
+   * late eligible entries receive a new settlement cycle/version.
+   */
+  private async finalizeDueSettlementBatches(): Promise<void> {
+    const holidayRows = await this.prisma.$queryRaw<
+      Array<{ holiday_date: Date }>
+    >`SELECT holiday_date FROM banking_holidays`;
+    const holidays = new Set(
+      holidayRows.map((row) => row.holiday_date.toISOString().slice(0, 10)),
+    );
+    const workingDays = this.integerConfig("SETTLEMENT_WORKING_DAYS", 2, 0, 10);
+    await this.prisma.$transaction(async (tx) => {
+      const due = await tx.$queryRaw<
+        Array<{
+          id: string;
+          partner_id: string;
+          currency: string;
+          cycle_date: Date;
+        }>
+      >`
+        SELECT id, partner_id, currency, cycle_date
+        FROM settlement_batches
+        WHERE finalized_at IS NULL
+          AND finalization_cutoff_at IS NOT NULL
+          AND status IN ('READY', 'HELD')
+        ORDER BY finalization_cutoff_at, id
+        FOR UPDATE SKIP LOCKED`;
+      for (const batch of due) {
+        // Include all payout-eligible evidence for the partner/cycle, not
+        // merely rows already allocated to this batch. A captured transaction
+        // awaiting gateway settlement can therefore keep the last venue's
+        // closing barrier open without being silently omitted.
+        const relevant = await tx.$queryRaw<
+          Array<{
+            venue_id: string;
+            cutoff_minutes: number | null;
+            capture_at: Date;
+          }>
+        >`
+          SELECT DISTINCT j.venue_id, venue.financial_cutoff_minutes cutoff_minutes,
+            j.capture_at
+          FROM financial_journal_entries j
+          JOIN financial_postings posting
+            ON posting.journal_entry_id = j.id
+           AND posting.account = 'PARTNER_ENTITLEMENT'
+          JOIN venues venue ON venue.id = j.venue_id
+          WHERE j.partner_id = ${batch.partner_id}::uuid
+            AND j.currency = ${batch.currency}
+            AND j.payout_eligible = true
+            AND j.capture_at IS NOT NULL
+            AND j.payment_id IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM payments payment
+              WHERE payment.id = j.payment_id
+            )`;
+        const cycle = batch.cycle_date.toISOString().slice(0, 10);
+        const evidence = new Map<
+          string,
+          { venueId: string; cutoffMinutes: number; cycleDate: string }
+        >();
+        let missingSchedule = false;
+        let latest = new Date(0);
+        for (const row of relevant) {
+          if (row.cutoff_minutes === null) {
+            missingSchedule = true;
+            continue;
+          }
+          const eligibility = settlementEligibilityAt(
+            row.capture_at,
+            row.cutoff_minutes,
+            workingDays,
+            holidays,
+          );
+          if (eligibility.toISOString().slice(0, 10) !== cycle) continue;
+          const close = closeDeadlineUtc(cycle, row.cutoff_minutes);
+          if (close > latest) latest = close;
+          evidence.set(row.venue_id, {
+            venueId: row.venue_id,
+            cutoffMinutes: row.cutoff_minutes,
+            cycleDate: cycle,
+          });
+        }
+        if (missingSchedule) {
+          await tx.$executeRaw`
+            UPDATE settlement_batches
+            SET status = 'HELD', hold_reason = 'MISSING_VENUE_CLOSING_EVIDENCE',
+                updated_at = now()
+            WHERE id = ${batch.id}::uuid AND finalized_at IS NULL`;
+          continue;
+        }
+        const closingEvidence = [...evidence.values()].sort((a, b) =>
+          a.venueId.localeCompare(b.venueId),
+        );
+        if (latest.getTime() === 0) continue;
+        await tx.$executeRaw`
+          UPDATE settlement_batches
+          SET finalization_cutoff_at = ${latest},
+              closing_evidence = ${JSON.stringify(closingEvidence)}::jsonb,
+              finalized_at = CASE
+                WHEN ${latest} <= now() THEN COALESCE(finalized_at, now())
+                ELSE finalized_at
+              END,
+              updated_at = now()
+          WHERE id = ${batch.id}::uuid AND finalized_at IS NULL`;
+      }
+    });
   }
 
   private async executePayouts(): Promise<void> {
@@ -1286,7 +1496,8 @@ export class FinancialWorkerService implements OnModuleInit, OnModuleDestroy {
         'CRITICAL', 'financial_event', id::text,
         jsonb_build_object('eventType', event_type, 'lastError', last_error, 'attempts', attempt_count)
       FROM financial_events WHERE status = 'FAILED' AND attempt_count >= 10
-      ON CONFLICT (exception_key) DO UPDATE SET details = EXCLUDED.details, status = 'OPEN', resolved_at = NULL`;
+      ON CONFLICT (exception_key) DO UPDATE SET details = EXCLUDED.details
+        WHERE financial_exceptions.status <> 'RESOLVED'`;
     await this.prisma.$executeRaw`
       INSERT INTO financial_exceptions
         (id, exception_key, category, severity, entity_type, entity_id, details)
