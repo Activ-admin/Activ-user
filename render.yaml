@@ -23,6 +23,10 @@ services:
         sync: false
       - key: FINANCIAL_PARTNER_POLICY_SCOPE_APPROVED
         value: "false"
+      - key: FINANCIAL_WORKER_ENABLED
+        value: "false"
+      - key: EXTERNAL_FINANCIAL_OPERATIONS_ENABLED
+        value: "false"
       - key: FINANCIAL_GST_ENABLED
         value: "true"
       - key: GST_SUPPLIER_TAX_PROFILE_VERSION
@@ -63,65 +67,3 @@ services:
         value: "false"
       - key: PAYOUT_KILL_SWITCH
         value: "true"
-
-  - type: worker
-    name: activ-financial-worker
-    runtime: node
-    rootDir: activ_user_backend
-    buildCommand: npm ci && npm run db:generate && npm run build
-    startCommand: npm run start:worker
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DATABASE_URL
-        sync: false
-      - key: DIRECT_URL
-        sync: false
-      - key: BANK_DATA_ENCRYPTION_KEY
-        sync: false
-      - key: BANK_DATA_ENCRYPTION_KEY_PREVIOUS
-        sync: false
-      - key: RAZORPAY_KEY_ID
-        sync: false
-      - key: RAZORPAY_KEY_SECRET
-        sync: false
-      - key: RAZORPAYX_KEY_ID
-        sync: false
-      - key: RAZORPAYX_KEY_SECRET
-        sync: false
-      - key: RAZORPAYX_ACCOUNT_NUMBER
-        sync: false
-      - key: RAZORPAYX_MODE
-        value: TEST
-      - key: PAYOUT_MODE
-        value: NEFT
-      - key: FINANCIAL_WORKER_ENABLED
-        value: "true"
-      - key: FINANCIAL_GST_ENABLED
-        value: "true"
-      - key: GST_SUPPLIER_TAX_PROFILE_VERSION
-        value: activ-gst-v1
-      - key: FINANCIAL_WORKER_CONCURRENCY
-        value: "5"
-      - key: FINANCIAL_TIMEZONE
-        value: Asia/Kolkata
-      - key: REFUND_ENTITLEMENT_POLICY
-        value: MANUAL_REVIEW
-      - key: SETTLEMENT_BATCH_MODE
-        value: DAILY
-      - key: SETTLEMENT_LATE_ARRIVAL_NEXT_CYCLE
-        value: "true"
-      - key: SETTLEMENT_PROVIDER
-        value: DISABLED
-      - key: MINIMUM_PAYOUT_PAISE
-        value: "100"
-      - key: DAILY_PAYOUT_LIMIT_PAISE
-        value: "10000000"
-      - key: PAYOUT_FUNDING_RESERVE_PAISE
-        value: "0"
-      - key: PAYOUT_AUTOMATION_ENABLED
-        value: "false"
-      - key: PAYOUT_KILL_SWITCH
-        value: "true"
-      - key: PAYOUT_FAKE_PROVIDER_ENABLED
-        value: "false"
