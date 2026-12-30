@@ -79,7 +79,12 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
     final validSelection = controller.hasValidSelection(
       requiredPricePaise: requiredPricePaise,
     );
-    final selectedResourceCount = validSelection ? state.resourceQuantity : 0;
+    final selectedSlotCount = validSelection ? 1 : 0;
+    final selectedResourceCount = validSelection
+        ? (widget.isRescheduling
+              ? (widget.currentReschedule?.courtCount ?? state.resourceQuantity)
+              : state.resourceQuantity)
+        : 0;
     final venueTypes = controller.venueTypesForActivity(state.selectedActivity);
     final turfTypes = controller.turfTypesForActivity(state.selectedActivity);
     final selectedVenueType = venueTypes.contains(_selectedVenueType)
@@ -126,6 +131,16 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
       selectedDate: state.selectedDate,
       requiredPricePaise: requiredPricePaise,
     );
+    final periodPhrase = switch (_selectedPeriod) {
+      'Morning' => 'in the morning',
+      'Noon' => 'at noon',
+      'Evening' => 'in the evening',
+      _ => 'at night',
+    };
+    final activityLabel = state.selectedActivity?.trim();
+    final emptySlotsMessage = activityLabel == null || activityLabel.isEmpty
+        ? 'No slots available $periodPhrase.'
+        : 'No $activityLabel slots available $periodPhrase.';
 
     if (state.isLoading) {
       return AppBackground(
@@ -259,6 +274,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                       selectedSlot: state.selectedStartTime,
                       durationMinutes: state.selectedDurationMinutes,
                       requiredPricePaise: requiredPricePaise,
+                      emptyMessage: emptySlotsMessage,
                       onSlotSelected: (slot) {
                         controller.selectStartTime(slot);
                         if (widget.isRescheduling) {
@@ -312,11 +328,9 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
 
             // Bottom Summary Bar
             AppBottomActionRow(
-              title: widget.isRescheduling
-                  ? (validSelection
-                        ? 'Slot Selected'
-                        : 'Select a Slot')
-                  : '$selectedResourceCount ${selectedResourceCount == 1 ? controller.resourceLabelSingular : controller.resourceLabel} Selected',
+              title:
+                  '$selectedSlotCount ${selectedSlotCount == 1 ? 'Slot' : 'Slots'} Selected | '
+                  '$selectedResourceCount ${selectedResourceCount == 1 ? controller.resourceLabelSingular : controller.resourceLabel} Selected',
               subtitle: bottomTimeString.isNotEmpty ? bottomTimeString : null,
               actionTitle: _isContinuing ? 'Please wait' : 'Continue',
               onActionTap:
@@ -366,6 +380,9 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                             court: courtName,
                             time:
                                 '${DateFormat('h:mm a').format(displayStart)} - ${DateFormat('h:mm a').format(displayEnd)}',
+                            courtCount:
+                                widget.currentReschedule?.courtCount ??
+                                state.resourceQuantity,
                           );
                           final confirmed =
                               await showConfirmRescheduleBottomSheet(
@@ -381,6 +398,7 @@ class _BookYourSlotScreenState extends ConsumerState<BookYourSlotScreen> {
                                       ),
                                       court: courtName,
                                       time: 'Currently booked slot',
+                                      courtCount: state.resourceQuantity,
                                     ),
                                 neu: neu,
                               );

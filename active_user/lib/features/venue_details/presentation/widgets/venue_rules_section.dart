@@ -9,7 +9,16 @@ class VenueRulesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (rules.isEmpty) return const SizedBox.shrink();
+    if (rules.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: AppText.small(
+          'No venue rules have been added by the partner yet.',
+          color: AppColors.grey99,
+          fontSize: 14,
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

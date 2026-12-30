@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:activ_user_app/core/network/activ_api_client.dart';
@@ -73,8 +74,6 @@ class PushService {
       // Foreground messages: show in system tray and route on tap.
       FirebaseMessaging.onMessage.listen((message) {
         _showForegroundNotification(message);
-        final data = _data(message);
-        if (data.isNotEmpty) onNotificationTap?.call(data);
       });
       FirebaseMessaging.onMessageOpenedApp.listen(_handleOpened);
       FirebaseMessaging.instance.getInitialMessage().then((message) {
@@ -101,7 +100,7 @@ class PushService {
   Future<void> _handleOpened(RemoteMessage? message) async {
     if (message == null) return;
     final data = _data(message);
-    if (data.isNotEmpty) onNotificationTap?.call(data);
+    onNotificationTap?.call(data);
   }
 
   /// Registers (or refreshes) the push token on the backend.
@@ -153,7 +152,19 @@ class PushService {
       android: androidInit,
       iOS: iosInit,
     );
-    await _localNotifications.initialize(settings: initSettings);
+    await _localNotifications.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: (response) {
+        _handleLocalNotificationTap(response.payload);
+      },
+    );
+    final launchDetails =
+        await _localNotifications.getNotificationAppLaunchDetails();
+    if (launchDetails?.didNotificationLaunchApp == true) {
+      _handleLocalNotificationTap(
+        launchDetails?.notificationResponse?.payload,
+      );
+    }
     await _localNotifications
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -178,6 +189,22 @@ class PushService {
         ),
         iOS: const DarwinNotificationDetails(),
       ),
+      payload: jsonEncode(message.data),
     );
+  }
+
+  void _handleLocalNotificationTap(String? payload) {
+    if (payload == null || payload.isEmpty) {
+      onNotificationTap?.call(const {});
+      return;
+    }
+    try {
+      final decoded = jsonDecode(payload);
+      onNotificationTap?.call(
+        decoded is Map ? Map<String, dynamic>.from(decoded) : const {},
+      );
+    } catch (_) {
+      onNotificationTap?.call(const {});
+    }
   }
 }

@@ -60,7 +60,7 @@ class _ConfirmRescheduleContent extends StatelessWidget {
             backgroundColor: AppColors.blackColor2,
             venue: current.venue,
             date: current.date,
-            court: current.court,
+            courtCount: current.courtCount,
             time: current.time,
           ),
           const SizedBox(height: 16),
@@ -71,7 +71,7 @@ class _ConfirmRescheduleContent extends StatelessWidget {
             backgroundColor: AppColors.yellowDark,
             venue: neu.venue,
             date: neu.date,
-            court: neu.court,
+            courtCount: neu.courtCount,
             time: neu.time,
           ),
           const SizedBox(height: 32),
@@ -108,7 +108,7 @@ class _ConfirmRescheduleContent extends StatelessWidget {
     required Color backgroundColor,
     required String venue,
     required String date,
-    required String court,
+    required int courtCount,
     required String time,
   }) {
     return Container(
@@ -124,7 +124,10 @@ class _ConfirmRescheduleContent extends StatelessWidget {
           const SizedBox(height: 16),
           _buildSvgRow(AppAssets.calendar, date),
           const SizedBox(height: 8),
-          _buildSvgRow(AppAssets.turf, court),
+          _buildSvgRow(
+            AppAssets.turf,
+            '$courtCount ${courtCount == 1 ? 'Court' : 'Courts'}',
+          ),
           const SizedBox(height: 8),
           _buildSvgRow(AppAssets.time, time),
         ],

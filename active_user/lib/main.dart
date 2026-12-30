@@ -11,25 +11,13 @@ import 'package:activ_user_app/core/network/activ_api_client.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// Deep-link (notification tap) → route. Payload from the ACTIV backend:
-///   {"type": "venue", "venueId": "..."} | {"type": "booking", "bookingId": "..."}
+/// Notification taps open the in-app notification inbox.
 void _handleNotificationTap(Map<String, dynamic> data) {
-  if (data.isEmpty) return;
-  final nav = navigatorKey.currentState;
-  if (nav == null) return;
-  final type = data['type'];
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
     nav.popUntil((route) => route.isFirst);
-    // VenueDetailsScreen takes a venueId; the bookings list screen is the
-    // entry point for booking notifications (details are fetched by the app).
-    if (type == 'venue' && data['venueId'] != null) {
-      nav.pushNamed(
-        AppRoutes.venueDetails,
-        arguments: {'venueId': data['venueId']},
-      );
-    } else if (type == 'booking') {
-      nav.pushNamed(AppRoutes.bookings);
-    }
+    nav.pushNamed(AppRoutes.notifications);
   });
 }
 

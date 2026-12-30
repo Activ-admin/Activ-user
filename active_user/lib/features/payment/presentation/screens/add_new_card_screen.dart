@@ -47,35 +47,40 @@ class _AddNewCardScreenState extends State<AddNewCardScreen> {
               _CardInputField(
                 label: 'Cardholder name',
                 textCapitalization: TextCapitalization.words,
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Enter the name on your card'
-                    : null,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r"[a-zA-Z .'-]")),
+                  LengthLimitingTextInputFormatter(50),
+                ],
+                validator: (value) {
+                  final name = value?.trim() ?? '';
+                  if (name.isEmpty) return 'Enter the name on your card';
+                  if (name.replaceAll(RegExp(r'\s+'), ' ').length < 2) {
+                    return 'Enter a valid cardholder name';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 16),
               _CardInputField(
                 label: 'Card Number',
                 keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(19),
-                ],
+                inputFormatters: [_CardNumberFormatter()],
                 validator: (value) {
                   final digits = value?.replaceAll(RegExp(r'\D'), '') ?? '';
-                  return digits.length < 12
-                      ? 'Enter a valid card number'
-                      : null;
+                  if (digits.length < 12 || digits.length > 19) {
+                    return 'Enter a valid card number';
+                  }
+                  return _passesLuhnCheck(digits)
+                      ? null
+                      : 'Check your card number';
                 },
               ),
               const SizedBox(height: 16),
               _CardInputField(
                 label: 'Expiry date (MM/YY)',
                 keyboardType: TextInputType.datetime,
-                inputFormatters: [LengthLimitingTextInputFormatter(5)],
-                validator: (value) => RegExp(
-                  r'^(0[1-9]|1[0-2])\/\d{2}$',
-                ).hasMatch(value?.trim() ?? '')
-                    ? null
-                    : 'Use MM/YY format',
+                inputFormatters: [_ExpiryDateFormatter()],
+                validator: _validateExpiry,
               ),
               const SizedBox(height: 16),
               _CardInputField(
@@ -86,9 +91,10 @@ class _AddNewCardScreenState extends State<AddNewCardScreen> {
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(4),
                 ],
-                validator: (value) => (value?.length ?? 0) < 3
-                    ? 'Enter a valid CVV'
-                    : null,
+                validator: (value) => value != null &&
+                        (value.length == 3 || value.length == 4)
+                    ? null
+                    : 'Enter a valid CVV',
               ),
               const Spacer(),
               GestureDetector(
@@ -113,6 +119,75 @@ class _AddNewCardScreenState extends State<AddNewCardScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+String? _validateExpiry(String? value) {
+  final match = RegExp(r'^(0[1-9]|1[0-2])/([0-9]{2})$').firstMatch(
+    value?.trim() ?? '',
+  );
+  if (match == null) return 'Use MM/YY format';
+
+  final month = int.parse(match.group(1)!);
+  final year = 2000 + int.parse(match.group(2)!);
+  final now = DateTime.now();
+  if (year < now.year || (year == now.year && month < now.month)) {
+    return 'Card has expired';
+  }
+  return null;
+}
+
+bool _passesLuhnCheck(String digits) {
+  var sum = 0;
+  var doubleDigit = false;
+  for (var index = digits.length - 1; index >= 0; index--) {
+    var digit = int.parse(digits[index]);
+    if (doubleDigit) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    doubleDigit = !doubleDigit;
+  }
+  return sum % 10 == 0;
+}
+
+class _CardNumberFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    final limited = digits.length > 19 ? digits.substring(0, 19) : digits;
+    final buffer = StringBuffer();
+    for (var i = 0; i < limited.length; i++) {
+      if (i > 0 && i % 4 == 0) buffer.write(' ');
+      buffer.write(limited[i]);
+    }
+    final text = buffer.toString();
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+}
+
+class _ExpiryDateFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    final limited = digits.length > 4 ? digits.substring(0, 4) : digits;
+    final text = limited.length <= 2
+        ? limited
+        : '${limited.substring(0, 2)}/${limited.substring(2)}';
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
   }
 }

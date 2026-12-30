@@ -30,15 +30,18 @@ class AppBackground extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
-                      center: const Alignment(0, -1.15),
-                      radius: 1.45,
+                      // BG color.svg places its blurred circle center 114 px
+                      // above a 288 px canvas. Keep that same offset so the
+                      // light fades from the status/search area downward.
+                      center: const Alignment(0, -1.79),
+                      radius: 0.99,
                       colors: [
-                        AppColors.primary.withValues(alpha: 0.20),
-                        AppColors.primary.withValues(alpha: 0.09),
-                        AppColors.primary.withValues(alpha: 0.025),
+                        AppColors.primary.withValues(alpha: 0.48),
+                        AppColors.primary.withValues(alpha: 0.34),
+                        AppColors.primary.withValues(alpha: 0.12),
                         Colors.transparent,
                       ],
-                      stops: const [0, 0.38, 0.68, 1],
+                      stops: const [0, 0.40, 0.70, 1],
                     ),
                   ),
                 ),

@@ -13,6 +13,7 @@ class TimeSlotGrid extends ConsumerWidget {
   final DateTime? selectedSlot;
   final int durationMinutes;
   final int? requiredPricePaise;
+  final String emptyMessage;
   final ValueChanged<DateTime> onSlotSelected;
 
   const TimeSlotGrid({
@@ -22,6 +23,7 @@ class TimeSlotGrid extends ConsumerWidget {
     required this.selectedSlot,
     required this.durationMinutes,
     this.requiredPricePaise,
+    this.emptyMessage = 'No slots available for this time.',
     required this.onSlotSelected,
   });
 
@@ -29,11 +31,11 @@ class TimeSlotGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final displaySlots = allSlots;
     if (displaySlots.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 20),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
         child: Center(
           child: AppText(
-            'No partner slots available for this date and time.',
+            emptyMessage,
             color: AppColors.grey99,
             fontSize: 14,
             textAlign: TextAlign.center,

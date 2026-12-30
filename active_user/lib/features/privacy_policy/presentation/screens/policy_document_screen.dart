@@ -95,6 +95,34 @@ class _PolicyDocumentScreenState extends State<PolicyDocumentScreen> {
   }
 
   Map<String, String>? get _fallbackPolicy {
+    if (widget.policyType == 'terms-of-service' ||
+        widget.policyType == 'terms-and-conditions') {
+      return {
+        'title': 'Terms & Conditions',
+        'version': 'v1',
+        'body': [
+          'By using ACTIV, you agree to these terms and to follow applicable venue rules.',
+          '',
+          '1. Your Account',
+          'Keep your account details accurate and protect your sign-in credentials. You are responsible for activity made through your account.',
+          '',
+          '2. Bookings and Payments',
+          'A booking is confirmed after successful payment and confirmation in the app. Review the venue, activity, date, time, and price before paying.',
+          '',
+          '3. Cancellations and Rescheduling',
+          'Cancellations, refunds, and rescheduling follow the policy shown for the booking. Rescheduling is subject to eligible slots and venue availability.',
+          '',
+          '4. Venue Rules and Conduct',
+          'Follow the venue rules and staff instructions. Arrive on time and use facilities safely and for their intended purpose.',
+          '',
+          '5. Changes and Availability',
+          'Venue information and availability may change. ACTIV may update app features or these terms, and the latest version will be shown in the app.',
+          '',
+          '6. Support',
+          'For help with a booking or these terms, contact ACTIV through the support options available in the app.',
+        ].join('\n'),
+      };
+    }
     if (widget.policyType != 'privacy-policy') return null;
     return {
       'title': 'Privacy Policy',

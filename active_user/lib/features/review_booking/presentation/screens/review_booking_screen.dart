@@ -237,26 +237,73 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
   }
 
   List<String> _formatRules(Map<String, dynamic> venue) {
-    final profile = venue['partnerProfile'];
-    final rawRules = venue['rules'] ??
-        venue['venueRules'] ??
-        venue['houseRules'] ??
-        (profile is Map
-            ? profile['rules'] ?? profile['venueRules'] ?? profile['houseRules']
-            : null);
-    if (rawRules is String && rawRules.trim().isNotEmpty) {
-      return [rawRules.trim()];
-    }
-    if (rawRules is! List) return const [];
-    return rawRules.map((rule) {
-      if (rule is String) return rule.trim();
-      if (rule is Map) {
-        return (rule['text'] ?? rule['rule'] ?? rule['title'] ?? '')
-            .toString()
-            .trim();
+    const ruleKeys = {
+      'rules',
+      'venuerules',
+      'houserules',
+      'venuerule',
+      'houserule',
+      'rulesandregulations',
+    };
+    const textKeys = {
+      'text',
+      'rule',
+      'ruletext',
+      'title',
+      'description',
+      'content',
+      'value',
+    };
+    final rules = <String>[];
+
+    void addText(dynamic value) {
+      if (value is String) {
+        for (final line in value.split(RegExp(r'\n+'))) {
+          final cleaned = line.replaceFirst(RegExp(r'^\s*[-•]\s*'), '').trim();
+          if (cleaned.isNotEmpty) rules.add(cleaned);
+        }
+      } else if (value is List) {
+        for (final item in value) {
+          addText(item);
+        }
+      } else if (value is Map) {
+        var foundText = false;
+        for (final entry in value.entries) {
+          if (textKeys.contains(entry.key.toString().toLowerCase())) {
+            addText(entry.value);
+            foundText = true;
+          }
+        }
+        if (!foundText) {
+          for (final item in value.values) {
+            addText(item);
+          }
+        }
       }
-      return '';
-    }).where((rule) => rule.isNotEmpty).toList();
+    }
+
+    void visit(dynamic value) {
+      if (value is Map) {
+        for (final entry in value.entries) {
+          final key = entry.key
+              .toString()
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z]'), '');
+          if (ruleKeys.contains(key)) {
+            addText(entry.value);
+          } else {
+            visit(entry.value);
+          }
+        }
+      } else if (value is List) {
+        for (final item in value) {
+          visit(item);
+        }
+      }
+    }
+
+    visit(venue);
+    return rules.toSet().toList();
   }
 
   Future<void> _loadPaymentProfile() async {

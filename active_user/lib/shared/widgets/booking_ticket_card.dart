@@ -308,7 +308,7 @@ class BookingTicketCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           AppText.medium(
-                            'Booking Reference',
+                            'Booking ID',
                             color: AppColors.grey99,
                             fontSize: 14,
                           ),

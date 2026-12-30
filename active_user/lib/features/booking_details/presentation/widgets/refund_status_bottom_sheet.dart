@@ -138,7 +138,7 @@ class RefundStatusBottomSheet extends StatelessWidget {
                       ),
                       child: AppText.bold(
                         statusLabel,
-                        color: AppColors.white,
+                        color: isFailed ? AppColors.white : AppColors.black,
                         fontSize: 12,
                       ),
                     ),

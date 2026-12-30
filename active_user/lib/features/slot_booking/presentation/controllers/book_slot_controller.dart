@@ -73,7 +73,8 @@ class BookSlotController extends Notifier<BookSlotState> {
           (slotId == null &&
               matchesSelectedTime &&
               _matchesActivity(item) &&
-              item['bookingConfig'] is Map<String, dynamic>)) {
+              item['bookingConfig'] is Map<String, dynamic> &&
+              _isBookable(item))) {
         slot = item;
         break;
       }
@@ -195,8 +196,8 @@ class BookSlotController extends Notifier<BookSlotState> {
     );
     try {
       final venueFuture = _loadVenue(venueId);
-      // Auto-advance to the nearest date that still has future slots (demo data
-      // only spans a fixed window, and late in the day "today" has no upcoming slots).
+      // If today's partner schedule has no future entries, look ahead for the
+      // nearest date with real bookable availability.
       var target = date;
       var foundFutureSlot = false;
       List<Map<String, dynamic>> parsed = const [];
@@ -207,10 +208,7 @@ class BookSlotController extends Notifier<BookSlotState> {
           date: _dateKey(target),
         );
         debugPrint('BOOK SLOT RAW AVAILABILITY: $result');
-        parsed = (result['items'] as List? ?? [])
-            .whereType<Map<String, dynamic>>()
-            .map(_normalizeSlot)
-            .toList();
+        parsed = _availabilityRows(result).map(_normalizeSlot).toList();
         debugPrint('BOOK SLOT ITEM COUNT: ${parsed.length}');
         final hasFutureSlot = parsed.any((item) {
           final startsAt = DateTime.tryParse('${item['startsAt']}');
@@ -266,6 +264,79 @@ class BookSlotController extends Notifier<BookSlotState> {
   }
 
   static String _dateKey(DateTime date) => indiaDateKey(date);
+
+  static List<Map<String, dynamic>> _availabilityRows(dynamic value) {
+    final rows = <Map<String, dynamic>>[];
+    void collect(dynamic current, {DateTime? inheritedDate}) {
+      if (current is List) {
+        for (final item in current) {
+          collect(item, inheritedDate: inheritedDate);
+        }
+        return;
+      }
+      if (current is! Map) return;
+      final map = Map<String, dynamic>.from(current);
+      final currentDate = DateTime.tryParse(
+            '${map['date'] ?? map['slotDate'] ?? map['bookingDate'] ?? ''}',
+          ) ??
+          inheritedDate;
+      final nestedSlot = map['slot'];
+      if (nestedSlot is Map &&
+          (nestedSlot['startsAt'] != null ||
+              nestedSlot['startAt'] != null ||
+              nestedSlot['startTime'] != null)) {
+        rows.add({...Map<String, dynamic>.from(nestedSlot), ...map});
+        return;
+      }
+      if (map['startsAt'] != null ||
+          map['starts_at'] != null ||
+          map['startAt'] != null ||
+          map['start_at'] != null ||
+          map['startTime'] != null ||
+          map['start_time'] != null ||
+          map['start'] != null) {
+        if (currentDate != null) {
+          map['slotDate'] ??= currentDate.toIso8601String();
+        }
+        rows.add(map);
+        return;
+      }
+      for (final entry in map.entries) {
+        final entryDate = DateTime.tryParse(entry.key);
+        collect(entry.value, inheritedDate: entryDate ?? currentDate);
+      }
+    }
+
+    collect(value);
+    return rows;
+  }
+
+  static DateTime? _availabilityTime(dynamic raw, dynamic rawDate) {
+    if (raw == null) return null;
+    final direct = DateTime.tryParse(raw.toString().trim());
+    if (direct != null) return direct.toUtc();
+    final date = DateTime.tryParse(rawDate?.toString() ?? '');
+    final text = raw.toString().trim();
+    final match = RegExp(
+      r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (date == null || match == null) return null;
+    var hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    final second = int.tryParse(match.group(3) ?? '0') ?? 0;
+    final meridiem = match.group(4)?.toUpperCase();
+    if (meridiem == 'PM' && hour < 12) hour += 12;
+    if (meridiem == 'AM' && hour == 12) hour = 0;
+    return DateTime.utc(
+      date.year,
+      date.month,
+      date.day,
+      hour,
+      minute,
+      second,
+    ).subtract(indiaUtcOffset);
+  }
 
   Future<void> _loadVenue(String venueId) async {
     try {
@@ -570,9 +641,7 @@ class BookSlotController extends Notifier<BookSlotState> {
           continue;
         }
       }
-      if (!_matchesActivity(item) ||
-          !_matchesDuration(item) ||
-          !_matchesPrice(item, requiredPricePaise)) {
+      if (!_matchesActivity(item) || !_matchesPrice(item, requiredPricePaise)) {
         continue;
       }
       if (starts.hour >= startHour && starts.hour <= endHour) {
@@ -580,15 +649,6 @@ class BookSlotController extends Notifier<BookSlotState> {
       }
     }
 
-    // Keep the hourly grid visible for hours without partner inventory so the
-    // user sees the same disabled slot cards instead of an empty-state sentence.
-    final date = selectedDate == null
-        ? toIndiaTime(DateTime.now())
-        : toIndiaTime(selectedDate);
-    for (var hour = startHour; hour <= endHour; hour++) {
-      final wallTime = DateTime.utc(date.year, date.month, date.day, hour);
-      times.add(wallTime.subtract(indiaUtcOffset));
-    }
     return times.toList()..sort();
   }
 
@@ -714,8 +774,14 @@ class BookSlotController extends Notifier<BookSlotState> {
     if (selectedActivity == null) return true;
     final activityId = state.activityIds[selectedActivity];
     if (activityId == null) return true;
-    final facilityActivityId =
-        state.facilityActivityIds[slot['facilityId']?.toString()];
+    final directId = slot['activityId']?.toString();
+    if (directId != null && directId.isNotEmpty) return directId == activityId;
+    final facilityId = slot['facilityId']?.toString() ??
+        (slot['facility'] is Map
+            ? (slot['facility'] as Map)['id']?.toString()
+            : null);
+    final facilityActivityId = state.facilityActivityIds[facilityId];
+    if (facilityActivityId == null) return true;
     return facilityActivityId == activityId;
   }
 
@@ -799,7 +865,131 @@ class BookSlotController extends Notifier<BookSlotState> {
   }
 
   static Map<String, dynamic> _normalizeSlot(Map<String, dynamic> slot) {
-    return slot;
+    final normalized = Map<String, dynamic>.from(slot);
+    final facility = normalized['facility'] is Map
+        ? Map<String, dynamic>.from(normalized['facility'] as Map)
+        : const <String, dynamic>{};
+    final activity = normalized['activity'] is Map
+        ? Map<String, dynamic>.from(normalized['activity'] as Map)
+        : const <String, dynamic>{};
+    final nestedConfig = normalized['bookingConfig'] ??
+        normalized['bookingConfiguration'] ??
+        normalized['config'] ??
+        facility['bookingConfig'] ??
+        facility['bookingConfiguration'] ??
+        (normalized['service'] is Map
+            ? (normalized['service'] as Map)['bookingConfig']
+            : null);
+    final date = normalized['date'] ??
+        normalized['slotDate'] ??
+        normalized['bookingDate'];
+    final starts = _availabilityTime(
+      normalized['startsAt'] ??
+          normalized['starts_at'] ??
+          normalized['startAt'] ??
+          normalized['start_at'] ??
+          normalized['startTime'] ??
+          normalized['start_time'] ??
+          normalized['start'],
+      date,
+    );
+    var ends = _availabilityTime(
+      normalized['endsAt'] ??
+          normalized['ends_at'] ??
+          normalized['endAt'] ??
+          normalized['end_at'] ??
+          normalized['endTime'] ??
+          normalized['end_time'] ??
+          normalized['end'],
+      date,
+    );
+    final duration = _toInt(
+      normalized['durationMinutes'] ?? normalized['duration'],
+    );
+    if (ends == null && starts != null && duration > 0) {
+      ends = starts.add(Duration(minutes: duration));
+    }
+    final available = normalized['availableQuantity'] ??
+        normalized['available_quantity'] ??
+        normalized['availableResourceQuantity'] ??
+        normalized['available_resource_quantity'] ??
+        normalized['availableParticipantQuantity'] ??
+        normalized['available_participant_quantity'] ??
+        normalized['availableCourts'] ??
+        (normalized['available'] is bool ? null : normalized['available']) ??
+        normalized['remainingQuantity'] ??
+        normalized['remainingCapacity'] ??
+        normalized['capacityRemaining'];
+    final capacity = _toInt(normalized['capacity']);
+    final booked = _toInt(
+      normalized['bookedQuantity'] ?? normalized['bookedCount'],
+    );
+    final status = normalized['status']?.toString().toUpperCase();
+    final availableFlag = normalized['isAvailable'] == true ||
+        normalized['available'] == true ||
+        status == 'AVAILABLE';
+
+    normalized['slotId'] ??= normalized['slot_id'] ??
+        normalized['id'] ??
+        normalized['availabilityId'];
+    if (starts != null) normalized['startsAt'] = starts.toIso8601String();
+    if (ends != null) normalized['endsAt'] = ends.toIso8601String();
+    normalized['facilityId'] ??= normalized['facility_id'] ??
+        facility['id'] ??
+        normalized['resourceId'];
+    normalized['activityId'] ??= normalized['activity_id'] ??
+        activity['id'] ??
+        facility['activityId'];
+    normalized['availableQuantity'] = available != null
+        ? _toInt(available)
+        : capacity > 0
+        ? (capacity - booked).clamp(0, capacity).toInt()
+        : availableFlag
+        ? 1
+        : 0;
+    if (nestedConfig is Map) {
+      normalized['bookingConfig'] = Map<String, dynamic>.from(nestedConfig);
+    }
+    if (normalized['pricePaise'] == null && normalized['price'] != null) {
+      final price = num.tryParse('${normalized['price']}');
+      if (price != null) normalized['pricePaise'] = (price * 100).round();
+    }
+    final existingConfig = normalized['bookingConfig'];
+    final config = existingConfig is Map
+        ? Map<String, dynamic>.from(existingConfig)
+        : <String, dynamic>{};
+    final participantConfig = normalized['participantConfig'] is Map
+        ? Map<String, dynamic>.from(normalized['participantConfig'] as Map)
+        : const <String, dynamic>{};
+    config['minParticipants'] ??= config['minPlayers'] ??
+        normalized['minParticipants'] ??
+        participantConfig['minParticipants'] ??
+        1;
+    config['maxParticipants'] ??= config['maxPlayers'] ??
+        config['playerLimit'] ??
+        normalized['maxParticipants'] ??
+        normalized['maxPlayers'] ??
+        normalized['playerLimit'] ??
+        normalized['playerCapacity'] ??
+        participantConfig['maxParticipants'] ??
+        participantConfig['maxPlayers'] ??
+        normalized['capacity'] ??
+        facility['maxParticipants'] ??
+        facility['maxPlayers'] ??
+        facility['capacity'];
+    config['maxParticipantsPerResource'] ??=
+        normalized['maxParticipantsPerResource'] ??
+        normalized['maxPlayersPerCourt'] ??
+        normalized['maxPlayersPerResource'] ??
+        config['maxPlayersPerResource'] ??
+        participantConfig['maxParticipantsPerResource'];
+    config['inventoryType'] ??=
+        normalized['inventoryType'] ?? 'PARTICIPANT';
+    if (config['maxParticipants'] != null ||
+        config['maxParticipantsPerResource'] != null) {
+      normalized['bookingConfig'] = config;
+    }
+    return normalized;
   }
 
   static bool _isFutureAvailableSlot(Map<String, dynamic> slot) {
