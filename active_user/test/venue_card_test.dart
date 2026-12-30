@@ -115,7 +115,7 @@ void main() {
 
     expect(tester.getSize(find.byType(SwipeVenueCard)).height, 344);
     expect(find.text('Pay Per Session'), findsOneWidget);
-    expect(find.text('10% OFF'), findsOneWidget);
+    expect(find.text('Flat 10% OFF'), findsOneWidget);
   });
 
   testWidgets('shows the activity-specific discount on its chip', (

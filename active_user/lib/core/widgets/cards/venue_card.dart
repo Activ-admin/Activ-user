@@ -40,7 +40,7 @@ String venueCardDistanceText(
             math.sin(dLon / 2);
     final km = earthRadiusKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
     final formatted = km
-        .toStringAsFixed(1)
+        .toStringAsFixed(2)
         .replaceFirst(RegExp(r'\.?0+$'), '');
     return '$formatted km';
   }
@@ -50,7 +50,7 @@ String venueCardDistanceText(
     final distance = num.tryParse(raw.toString());
     if (distance == null) return raw.toString();
     final formatted = distance
-        .toStringAsFixed(1)
+        .toStringAsFixed(2)
         .replaceFirst(RegExp(r'\.?0+$'), '');
     return '$formatted km';
   }

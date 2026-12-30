@@ -10,11 +10,12 @@ class OfferBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final normalized = discount.trim();
     final text = normalized.isNotEmpty ? normalized : 'OFFERS';
-    final upToMatch = RegExp(
-      r'^(?:UP\s*TO|FLAT)\s+',
+    final prefixMatch = RegExp(
+      r'^(UP\s*TO|FLAT)\s+',
       caseSensitive: false,
     ).firstMatch(text);
-    final mainText = upToMatch == null ? text : text.substring(upToMatch.end);
+    final prefix = prefixMatch?.group(1)?.toUpperCase();
+    final mainText = prefixMatch == null ? text : text.substring(prefixMatch.end);
 
     return Positioned(
       top: 8, // Shifted down from the top edge
@@ -35,7 +36,7 @@ class OfferBadge extends StatelessWidget {
           ClipPath(
             clipper: _RibbonClipper(),
             child: Container(
-              width: upToMatch == null ? 108 : 100,
+              width: prefixMatch == null ? 108 : 100,
               height: 45.5,
               padding: const EdgeInsets.only(left: 4, right: 14),
               decoration: const BoxDecoration(
@@ -55,9 +56,9 @@ class OfferBadge extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (upToMatch != null)
+                      if (prefix != null)
                         AppText.bold(
-                          'Flat',
+                          prefix,
                           color: Colors.black,
                           fontSize: 8,
                           height: 0.9,
