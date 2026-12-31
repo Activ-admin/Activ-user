@@ -301,7 +301,7 @@ class _VenueSearchScreenState extends State<VenueSearchScreen> {
     final selectedSportIconUrl =
         _sports[_selectedSportIndex]['iconUrl']?.toString() ?? '';
 
-    return AppBackground(showGradient: false, child: Scaffold(
+    return AppBackground(showGradient: true, child: Scaffold(
       backgroundColor: Colors.transparent,
       bottomNavigationBar: _isBottomNavVisible
           ? CustomBottomNavBar(
