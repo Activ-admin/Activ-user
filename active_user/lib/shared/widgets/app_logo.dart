@@ -24,6 +24,15 @@ class AppLogo extends StatelessWidget {
       height: height,
       colorFilter: color != null
           ? ColorFilter.mode(color!, BlendMode.srcIn)
-          : null);
+          : null,
+      errorBuilder: (context, error, stackTrace) {
+        debugPrint('ACTIV logo failed to load: $error');
+        return Icon(
+          Icons.sports_soccer_rounded,
+          size: width < height ? width : height,
+          color: color ?? (isWhite ? Colors.white : const Color(0xFFDAFF50)),
+        );
+      },
+    );
   }
 }

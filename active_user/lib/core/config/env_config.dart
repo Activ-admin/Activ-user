@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class EnvConfig {
+  static const String _fallbackApiBaseUrl =
+      'https://activ-user-ys0c.onrender.com';
   static const String razorpayKeyIdKey = 'RAZORPAY_KEY_ID';
   static const String apiBaseUrlKey = 'API_BASE_URL';
   static const String mockAppDataKey = 'MOCK_APP_DATA';
@@ -22,9 +24,10 @@ class EnvConfig {
   /// release build would otherwise load `.env.production`.
   static String get apiBaseUrl {
     const override = String.fromEnvironment(apiBaseUrlKey);
+    final configured = dotenv.env[apiBaseUrlKey]?.trim() ?? '';
     return override.trim().isNotEmpty
         ? override.trim()
-        : (dotenv.env[apiBaseUrlKey] ?? '');
+        : (configured.isNotEmpty ? configured : _fallbackApiBaseUrl);
   }
 
   static Future<void> init() async {

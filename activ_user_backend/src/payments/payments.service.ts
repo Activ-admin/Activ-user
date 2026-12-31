@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -273,7 +274,12 @@ export class PaymentsService {
           amount: result.quote.total,
           currency: "INR",
         };
-      } catch {
+      } catch (error) {
+        Logger.error(
+          `Razorpay orders.create failed for booking ${result.booking.id}: ${error instanceof Error ? error.message : JSON.stringify(error)}`,
+          error instanceof Error ? error.stack : undefined,
+          "PaymentsService",
+        );
         await timePerfStage("payment.dbUpdate", () =>
           this.prisma.booking.update({
             where: { id: result.booking.id },

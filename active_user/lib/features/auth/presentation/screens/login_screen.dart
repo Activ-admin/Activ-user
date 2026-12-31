@@ -55,6 +55,15 @@ class _LoginScreenState extends State<LoginScreen> {
           context,
         ).showSnackBar(SnackBar(content: Text(error.message)));
       }
+    } catch (error, stackTrace) {
+      debugPrint('ACTIV OTP request failed unexpectedly: $error\n$stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not send the verification code. Please retry.'),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -82,15 +91,21 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Background Banner Image with Gradient
-                  Stack(
-                    children: [
-                      Image.asset(
-                        AppAssets.loginBanner,
-                        width: double.infinity,
-                        fit: BoxFit.fitWidth,
-                      ),
-                    ],
+                  // Keep the banner in a bounded box so it paints reliably
+                  // on both Android and web builds.
+                  AspectRatio(
+                    aspectRatio: 1572 / 1270,
+                    child: Image.asset(
+                      AppAssets.loginBanner,
+                      width: double.infinity,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        debugPrint('ACTIV login banner failed to load: $error');
+                        return const Center(
+                          child: AppLogo(width: 72, height: 55),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),

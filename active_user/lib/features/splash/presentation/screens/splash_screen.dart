@@ -10,6 +10,7 @@ import 'package:activ_user_app/features/saved_venues/presentation/state/saved_ve
 import 'package:activ_user_app/core/constants/app_assets.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
+import 'package:activ_user_app/shared/widgets/app_logo.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -113,6 +114,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenSize = MediaQuery.sizeOf(context);
     return Scaffold(
       backgroundColor: Colors
           .black, // Ensure this perfectly matches the GIF's background color
@@ -137,7 +139,17 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
             ).createShader(bounds);
           },
           blendMode: BlendMode.dstIn,
-          child: Image.asset(AppAssets.splashGif, fit: BoxFit.fitWidth),
+          child: Image.asset(
+            AppAssets.splashGif,
+            width: screenSize.width,
+            height: screenSize.height,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stackTrace) {
+              debugPrint('ACTIV splash image failed to load: $error');
+              return const AppLogo(width: 120, height: 92);
+            },
+          ),
         ),
       ),
     );

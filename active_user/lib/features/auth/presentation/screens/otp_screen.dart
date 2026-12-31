@@ -108,6 +108,25 @@ class _OTPScreenState extends State<OTPScreen> {
         ..clearSnackBars()
         ..showSnackBar(SnackBar(content: Text(_otpErrorMessage(error))));
       return;
+    } catch (error, stackTrace) {
+      debugPrint(
+        'ACTIV OTP verification failed unexpectedly: $error\n$stackTrace',
+      );
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+      });
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not verify the code. Check your connection and retry.',
+            ),
+          ),
+        );
+      return;
     }
 
     if (!mounted) return;
@@ -120,6 +139,9 @@ class _OTPScreenState extends State<OTPScreen> {
       final profile = await ActivApiClient.instance.getProfile();
       profileName = profile['name']?.toString().trim() ?? '';
     } on ActivApiException {
+      profileName = '';
+    } catch (error, stackTrace) {
+      debugPrint('ACTIV profile lookup after OTP failed: $error\n$stackTrace');
       profileName = '';
     }
     final cachedName = SharedPrefService.userName?.trim() ?? '';

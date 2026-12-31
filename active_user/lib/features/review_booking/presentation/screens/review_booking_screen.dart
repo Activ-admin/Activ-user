@@ -146,8 +146,8 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
 
   Future<void> _handleBackNavigation() async {
     if (_allowProgrammaticPop || _isReleasingAttempt) return;
-    final released = await _releaseAttemptBeforeLeaving();
-    if (!mounted || !released) return;
+    await _releaseAttemptBeforeLeaving();
+    if (!mounted) return;
     _allowProgrammaticPop = true;
     Navigator.of(context).pop();
   }

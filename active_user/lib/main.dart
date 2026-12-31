@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show DefaultCupertinoLocalizations;
 import 'package:activ_user_app/core/theme/app_theme.dart';
@@ -9,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:activ_user_app/core/config/env_config.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:activ_user_app/core/services/customer_location_billing_service.dart';
+import 'package:activ_user_app/features/splash/presentation/screens/splash_screen.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -22,21 +25,48 @@ void _handleNotificationTap(Map<String, dynamic> data) {
   });
 }
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   ActivApiClient.navigatorKey = navigatorKey;
-  await EnvConfig.init();
-  await SharedPrefService.init();
   PushService.instance.onNotificationTap = _handleNotificationTap;
-  await PushService.instance.init();
-  if (SharedPrefService.isLoggedIn) {
-    await CustomerLocationBillingService.instance.refreshIfStale();
-  }
   runApp(const ProviderScope(child: MyApp()));
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initialize());
+  }
+
+  Future<void> _initialize() async {
+    await Future.wait<void>([
+      _initializeStep('environment', EnvConfig.init()),
+      _initializeStep('preferences', SharedPrefService.init()),
+    ]);
+    if (!mounted) return;
+    setState(() => _ready = true);
+
+    // Notification setup and location lookup cannot prevent the app opening.
+    unawaited(_initializeBackgroundServices());
+  }
+
+  Future<void> _initializeStep(String name, Future<void> task) async {
+    try {
+      await task.timeout(const Duration(seconds: 8));
+    } catch (error, stackTrace) {
+      debugPrint('ACTIV $name initialization failed: $error\n$stackTrace');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +81,7 @@ class MyApp extends StatelessWidget {
         DefaultWidgetsLocalizations.delegate,
         DefaultCupertinoLocalizations.delegate,
       ],
-      initialRoute: AppRoutes.splash,
+      home: _ready ? const SplashScreen() : const _StartupScreen(),
       onGenerateRoute: RouteGenerator.generateRoute,
       builder: (context, child) {
         return GestureDetector(
@@ -67,5 +97,32 @@ class MyApp extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+class _StartupScreen extends StatelessWidget {
+  const _StartupScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(child: CircularProgressIndicator(color: Color(0xFFDAFF50))),
+    );
+  }
+}
+
+Future<void> _initializeBackgroundServices() async {
+  try {
+    await PushService.instance.init();
+  } catch (error, stackTrace) {
+    debugPrint('ACTIV push initialization failed: $error\n$stackTrace');
+  }
+
+  if (!SharedPrefService.isLoggedIn) return;
+  try {
+    await CustomerLocationBillingService.instance.refreshIfStale();
+  } catch (error, stackTrace) {
+    debugPrint('ACTIV startup location refresh failed: $error\n$stackTrace');
   }
 }
