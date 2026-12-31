@@ -641,11 +641,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       ),
                                     )
                                   else if (_venuesAround.isEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 24.0,
-                                      ),
-                                      child: _venueLoadFailed
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 24.0,
+                                        ),
+                                        child: _venueLoadFailed
                                           ? AppText(
                                               'Unable to load venues. Pull to retry.',
                                               color: AppColors.grey99,
@@ -773,6 +775,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                 ),
                                               ],
                                             ),
+                                      ),
                                     )
                                   else if (_venuesAround.length == 1)
                                     Padding(

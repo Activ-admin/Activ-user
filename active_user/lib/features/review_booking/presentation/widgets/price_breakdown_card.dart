@@ -57,10 +57,31 @@ class PriceBreakdownCard extends StatelessWidget {
                 breakdown.gstAmount,
                 isHighlight: true,
               ),
-              if (breakdown.cgst > 0) _buildRow('CGST (9%)', breakdown.cgst),
-              if (breakdown.sgst > 0) _buildRow('SGST (9%)', breakdown.sgst),
-              if (breakdown.igst > 0) _buildRow('IGST (18%)', breakdown.igst),
-              if (breakdown.utgst > 0) _buildRow('UTGST', breakdown.utgst),
+              if (breakdown.gstAvailable && !breakdown.gstBreakdownValid)
+                AppText.small(
+                  'GST component breakdown is unavailable for this quote.',
+                  color: AppColors.grey99,
+                ),
+              if (breakdown.gstBreakdownValid && breakdown.cgst > 0)
+                _buildRow(
+                  'CGST (${_rate(breakdown.cgstRateBps)})',
+                  breakdown.cgst,
+                ),
+              if (breakdown.gstBreakdownValid && breakdown.sgst > 0)
+                _buildRow(
+                  'SGST (${_rate(breakdown.sgstRateBps)})',
+                  breakdown.sgst,
+                ),
+              if (breakdown.gstBreakdownValid && breakdown.igst > 0)
+                _buildRow(
+                  'IGST (${_rate(breakdown.igstRateBps)})',
+                  breakdown.igst,
+                ),
+              if (breakdown.gstBreakdownValid && breakdown.utgst > 0)
+                _buildRow(
+                  'UTGST (${_rate(breakdown.utgstRateBps)})',
+                  breakdown.utgst,
+                ),
               const SizedBox(height: 8),
               _buildRow(
                 'Total',
@@ -102,5 +123,10 @@ class PriceBreakdownCard extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  String _rate(int rateBps) {
+    final percent = rateBps / 100;
+    return '${percent == percent.roundToDouble() ? percent.toInt() : percent}%';
   }
 }

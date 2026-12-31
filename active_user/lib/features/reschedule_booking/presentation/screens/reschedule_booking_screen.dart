@@ -18,6 +18,7 @@ import 'package:activ_user_app/routes/app_routes.dart';
 import 'package:activ_user_app/core/network/activ_api_client.dart';
 import 'package:intl/intl.dart';
 import 'package:activ_user_app/core/utils/india_time.dart';
+import 'package:activ_user_app/features/reschedule_booking/presentation/models/cancellation_policy_ui.dart';
 
 import 'package:activ_user_app/shared/widgets/app_background.dart';
 
@@ -64,7 +65,8 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
   }
 
   Future<void> _loadPolicy() async {
-    final type = widget.isCancelMode ? 'cancellation-policy' : 'booking-policy';
+    if (widget.isCancelMode) return;
+    const type = 'booking-policy';
     try {
       final policy = await ActivApiClient.instance.getPolicy(type);
       final body = policy['body']?.toString() ?? '';
@@ -114,9 +116,26 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
       setState(() {
         _booking = booking;
         _cancellationPreview = preview;
+        if (widget.isCancelMode) {
+          _policyRules = CancellationPolicyUi.rules(
+            preview: preview,
+            bookingStartsAt: DateTime.tryParse(
+              '${booking['startsAt'] ?? ''}',
+            ),
+          );
+          _policyLoading = false;
+        }
       });
     } on ActivApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(() {
+          _error = error.message;
+          if (widget.isCancelMode) {
+            _policyRules = null;
+            _policyLoading = false;
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -215,8 +234,13 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: const Text('Refund outcome changed'),
-              content: const Text(
-                'The booking is now within 30 minutes of its start. You can still cancel, but no refund will be issued.',
+              content: Text(
+                CancellationPolicyUi.lateCancellationMessage(
+                  preview: _cancellationPreview ?? const {},
+                  bookingStartsAt: DateTime.tryParse(
+                    '${_booking?['startsAt'] ?? ''}',
+                  ),
+                ),
               ),
               actions: [
                 TextButton(
@@ -370,8 +394,10 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
 
   Widget _buildCancellationPreview(Map<String, dynamic> preview) {
     final refund = _inr(preview['refundableAmountPaise']);
-    final fee = _inr(preview['platformFeePaise']);
-    final feeGst = _inr(preview['platformFeeGstPaise']);
+    final feePaise = _toInt(preview['platformFeePaise']) ?? 0;
+    final feeGstPaise = _toInt(preview['platformFeeGstPaise']) ?? 0;
+    final fee = _inr(feePaise);
+    final feeGst = _inr(feeGstPaise);
     final eligible = preview['refundEligible'] == true;
     return AppCard(
       padding: const EdgeInsets.all(16),
@@ -388,11 +414,16 @@ class _RescheduleBookingScreenState extends State<RescheduleBookingScreen> {
           AppText(
             eligible
                 ? 'Refund to your original payment source: $refund'
-                : 'This booking starts within 30 minutes. You may cancel, but no refund will be issued.',
+                : CancellationPolicyUi.lateCancellationMessage(
+                    preview: preview,
+                    bookingStartsAt: DateTime.tryParse(
+                      '${_booking?['startsAt'] ?? ''}',
+                    ),
+                  ),
             color: eligible ? AppColors.textPrimary : AppColors.errorRed2,
             fontSize: 15,
           ),
-          if (eligible) ...[
+          if (feePaise > 0 || feeGstPaise > 0) ...[
             const SizedBox(height: 12),
             _previewRow('Platform fee (non-refundable)', fee),
             _previewRow('GST on platform fee (non-refundable)', feeGst),

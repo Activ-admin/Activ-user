@@ -791,44 +791,7 @@ class _ReviewBookingScreenState extends ConsumerState<ReviewBookingScreen> {
     final bookState = ref.watch(bookSlotControllerProvider);
     final bookController = ref.read(bookSlotControllerProvider.notifier);
 
-    final quoteDiscount = _toNum(_quote['discount']) / 100;
-    final discount = quoteDiscount;
-    final financial = _quote['financial'] is Map
-        ? Map<String, dynamic>.from(_quote['financial'] as Map)
-        : const <String, dynamic>{};
-    final gst = _quote['gst'] is Map
-        ? Map<String, dynamic>.from(_quote['gst'] as Map)
-        : const <String, dynamic>{};
-    final customerPlatformFee = financial['customerPlatformFee'] is Map
-        ? Map<String, dynamic>.from(financial['customerPlatformFee'] as Map)
-        : const <String, dynamic>{};
-    final customerPlatformFeeGst = gst['customerPlatformFee'] is Map
-        ? Map<String, dynamic>.from(gst['customerPlatformFee'] as Map)
-        : const <String, dynamic>{};
-    final gstAvailable =
-        (gst['enabled'] == true ||
-            gst['enabled']?.toString().toLowerCase() == 'true') &&
-        (customerPlatformFeeGst['totalPaise'] != null ||
-            customerPlatformFeeGst['amountPaise'] != null);
-    final breakdown = PriceBreakdownUiModel(
-      slotPrice: _toNum(_quote['subtotal']) / 100,
-      serviceFee: customerPlatformFee['amountPaise'] is num
-          ? _toNum(customerPlatformFee['amountPaise']) / 100
-          : _toNum(_quote['fees']) / 100,
-      discount: discount,
-      gstPercentage: gstAvailable ? _toNum(gst['rateBps']) / 100 : 0,
-      gstAmount: gstAvailable
-          ? _toNum(
-                  customerPlatformFeeGst['totalPaise'] ??
-                      customerPlatformFeeGst['amountPaise'],
-                ) /
-                100
-          : 0,
-      totalAmount: _toNum(_quote['total']) > 0
-          ? _toNum(_quote['total']) / 100
-          : (_toNum(_quote['subtotal']) / 100 - discount),
-      gstAvailable: gstAvailable,
-    );
+    final breakdown = PriceBreakdownUiModel.fromQuote(_quote);
 
     final dateStr = bookState.selectedDate != null
         ? formatIndiaDate(bookState.selectedDate!, 'EEEE, d MMM')

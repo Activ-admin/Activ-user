@@ -433,9 +433,11 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                   ),
                 ),
             ] else if (_filteredCities.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 40),
-                  child: Column(
+                SizedBox(
+                  width: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 40),
+                    child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox(
@@ -509,6 +511,7 @@ class _SetLocationScreenState extends State<SetLocationScreen> {
                         ),
                       ),
                     ],
+                    ),
                   ),
                 )
               else
