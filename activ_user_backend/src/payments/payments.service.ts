@@ -1135,7 +1135,7 @@ export class PaymentsService {
         ${namespace},
         COALESCE(
           NULLIF(${this.config.get<string>("GATEWAY_SETTLEMENT_BACKFILL_FROM", "")}, '')::date,
-          ((now() AT TIME ZONE 'Asia/Kolkata')::date - ${lookback - 1})
+          ((now() AT TIME ZONE 'Asia/Kolkata')::date - ${lookback - 1}::integer)
         ), 0
       )
       ON CONFLICT (provider_namespace) DO NOTHING
